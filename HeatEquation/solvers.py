@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from time import perf_counter
+
 import numpy as np
 
 from .discrete_problem import DiscreteHeatSystem
@@ -10,6 +13,7 @@ from .model import (
     StoppingCriteria,
     StoppingRule,
 )
+from .multigrid import MultigridBreakdownError, MultigridCycle
 
 
 def solve_jacobi(
@@ -25,8 +29,109 @@ def solve_gauss_seidel(
     criteria: StoppingCriteria | None = None,
     initial: FloatArray | None = None,
 ) -> SolverResult:
+    return _solve_gauss_seidel_observed(problem, criteria, initial, None)
+
+
+def _solve_gauss_seidel_observed(
+    problem: HeatProblem,
+    criteria: StoppingCriteria | None,
+    initial: FloatArray | None,
+    observer: Callable[[IterationPoint, float], None] | None,
+) -> SolverResult:
     return _solve(
-        problem, criteria, initial, "gauss_seidel", jacobi=False, omega=1.0
+        problem,
+        criteria,
+        initial,
+        "gauss_seidel",
+        jacobi=False,
+        omega=1.0,
+        observer=observer,
+    )
+
+
+def solve_multigrid(
+    problem: HeatProblem,
+    criteria: StoppingCriteria | None = None,
+    initial: FloatArray | None = None,
+    *,
+    pre_sweeps: int = 2,
+    post_sweeps: int = 2,
+) -> SolverResult:
+    return _solve_multigrid_observed(
+        problem,
+        criteria,
+        initial,
+        pre_sweeps=pre_sweeps,
+        post_sweeps=post_sweeps,
+        observer=None,
+    )
+
+
+def _solve_multigrid_observed(
+    problem: HeatProblem,
+    criteria: StoppingCriteria | None,
+    initial: FloatArray | None,
+    *,
+    pre_sweeps: int,
+    post_sweeps: int,
+    observer: Callable[[IterationPoint, float], None] | None,
+) -> SolverResult:
+    """Solve the constant-conductivity problem with geometric V-cycles."""
+    started = perf_counter()
+    stopping = StoppingCriteria() if criteria is None else criteria
+    if not isinstance(stopping, StoppingCriteria):
+        raise TypeError("criteria must be StoppingCriteria")
+    cycle = MultigridCycle(
+        problem, pre_sweeps=pre_sweeps, post_sweeps=post_sweeps
+    )
+    system = cycle.finest_system
+    field = system.prepare_field(initial)
+    _, initial_residual_l2, history = _initial_diagnostics(system, field)
+    initial_point = history[0]
+    if observer is not None:
+        observer(initial_point, perf_counter() - started)
+    if not _finite_initial(initial_point):
+        return _system_result(
+            system, "multigrid", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
+    if _converged(
+        stopping, initial_point.residual, initial_point.relative_residual_l2
+    ):
+        return _system_result(
+            system, "multigrid", field, SolverStatus.CONVERGED, 0, history, 1.0
+        )
+
+    completed_iterations = 0
+    status = SolverStatus.MAX_ITER
+    for iteration in range(1, stopping.max_iterations + 1):
+        previous = field
+        candidate = field.copy()
+        try:
+            outcome = cycle.apply(candidate[1:-1, 1:-1])
+        except MultigridBreakdownError:
+            status = SolverStatus.BREAKDOWN
+            break
+        if not outcome.finite:
+            status = SolverStatus.NONFINITE
+            break
+
+        field = candidate
+        completed_iterations = iteration
+        point = _iteration_point_from_fields(
+            system, field, previous, initial_residual_l2, iteration
+        )
+        history.append(point)
+        if observer is not None:
+            observer(point, perf_counter() - started)
+        if not _finite_point(point):
+            status = SolverStatus.NONFINITE
+            break
+        if _converged(stopping, point.residual, point.relative_residual_l2):
+            status = SolverStatus.CONVERGED
+            break
+
+    return _system_result(
+        system, "multigrid", field, status, completed_iterations, history, 1.0
     )
 
 
@@ -459,7 +564,9 @@ def _solve(
     *,
     jacobi: bool,
     omega: float,
+    observer: Callable[[IterationPoint, float], None] | None = None,
 ) -> SolverResult:
+    started = perf_counter()
     stopping = StoppingCriteria() if criteria is None else criteria
     if not isinstance(stopping, StoppingCriteria):
         raise TypeError("criteria must be StoppingCriteria")
@@ -468,6 +575,8 @@ def _solve(
 
     _, initial_residual_l2, history = _initial_diagnostics(system, field)
     initial_point = history[0]
+    if observer is not None:
+        observer(initial_point, perf_counter() - started)
     if not _finite_initial(initial_point):
         return _system_result(
             system, method, field, SolverStatus.NONFINITE, 0, history, omega
@@ -503,6 +612,8 @@ def _solve(
             system, field, previous, initial_residual_l2, iteration
         )
         history.append(point)
+        if observer is not None:
+            observer(point, perf_counter() - started)
         if not _finite_point(point):
             status = SolverStatus.NONFINITE
             break

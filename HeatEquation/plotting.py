@@ -3,9 +3,17 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import SymLogNorm
 
 from .convergence import GridConvergenceStudy
-from .experiments import CGPCGCase, CGPCGStudy, MethodComparison, SolverScalingStudy, SorScan
+from .experiments import (
+    CGPCGCase,
+    CGPCGStudy,
+    MethodComparison,
+    MultigridStudy,
+    SolverScalingStudy,
+    SorScan,
+)
 from .model import SolverResult, SolverStatus
 
 
@@ -17,6 +25,7 @@ def save_experiment_plots(
     smooth_verification: GridConvergenceStudy | None = None,
     solver_scaling: SolverScalingStudy | None = None,
     cg_pcg_study: CGPCGStudy | None = None,
+    multigrid_study: MultigridStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -143,6 +152,8 @@ def save_experiment_plots(
         paths.extend(_save_scaling_plots(solver_scaling, directory))
     if cg_pcg_study is not None:
         paths.extend(_save_cg_pcg_plots(cg_pcg_study, directory))
+    if multigrid_study is not None:
+        paths.extend(_save_multigrid_plots(multigrid_study, directory))
     return tuple(paths)
 
 
@@ -581,6 +592,204 @@ def _save_cg_pcg_single_maps(case: CGPCGCase, directory: Path) -> Path:
     axes[1].set(title=f"Material, gamma={case.gamma:g}", xlabel="x", ylabel="y")
     nx, ny = case.grid
     return _save(figure, directory / f"heat_cg_pcg_maps_nx{nx}_ny{ny}.png")
+
+
+def _save_multigrid_plots(
+    study: MultigridStudy, directory: Path
+) -> tuple[Path, ...]:
+    return (
+        _save_multigrid_residual_snapshots(study, directory),
+        _save_multigrid_convergence(study, directory),
+        _save_multigrid_temperatures(study, directory),
+    )
+
+
+def _save_multigrid_residual_snapshots(
+    study: MultigridStudy, directory: Path
+) -> Path:
+    snapshots = {
+        (snapshot.method, snapshot.iteration): snapshot
+        for snapshot in study.snapshots
+    }
+    bound = max(
+        (float(np.max(np.abs(snapshot.residual))) for snapshot in study.snapshots),
+        default=0.0,
+    )
+    if bound == 0.0:
+        bound = 1.0
+    nonzero = [
+        float(value)
+        for snapshot in study.snapshots
+        for value in np.abs(snapshot.residual).ravel()
+        if value > 0.0 and np.isfinite(value)
+    ]
+    smallest = min(nonzero, default=bound)
+    if bound / smallest > 1e4:
+        color_scale = {
+            "norm": SymLogNorm(
+                linthresh=max(smallest, bound * 1e-12),
+                vmin=-bound,
+                vmax=bound,
+            )
+        }
+    else:
+        color_scale = {"vmin": -bound, "vmax": bound}
+    figure, axes = plt.subplots(
+        2,
+        len(study.snapshot_steps),
+        figsize=(4.0 * len(study.snapshot_steps), 7.0),
+        squeeze=False,
+        sharex=True,
+        sharey=True,
+    )
+    image = None
+    for row, (method, method_label) in enumerate(
+        (("gauss_seidel", "GS sweep"), ("multigrid", "V-cycle"))
+    ):
+        for column, iteration in enumerate(study.snapshot_steps):
+            axis = axes[row, column]
+            snapshot = snapshots.get((method, iteration))
+            if snapshot is None:
+                axis.set_axis_off()
+                continue
+            image = axis.pcolormesh(
+                study.problem.x[1:-1],
+                study.problem.y[1:-1],
+                snapshot.residual,
+                shading="nearest",
+                cmap="coolwarm",
+                **color_scale,
+            )
+            axis.set(
+                title=f"{method_label} {iteration}",
+                xlabel="x",
+                ylabel="y",
+                xlim=(0.0, study.problem.lx),
+                ylim=(0.0, study.problem.ly),
+            )
+            axis.set_aspect("equal", adjustable="box")
+    if image is not None:
+        figure.colorbar(
+            image,
+            ax=axes.ravel().tolist(),
+            label="Signed algebraic residual",
+            shrink=0.9,
+        )
+    figure.suptitle("Algebraic residual snapshots")
+    return _save(figure, directory / "heat_multigrid_residual_snapshots.png")
+
+
+def _save_multigrid_convergence(
+    study: MultigridStudy, directory: Path
+) -> Path:
+    figure, axes = plt.subplots(1, 3, figsize=(14, 4.5))
+    series = (
+        ("iteration", "Algorithmic iteration"),
+        ("elapsed_seconds", "Elapsed time (seconds)"),
+        ("cumulative_work_fge", "Work (fine-grid equivalents)"),
+    )
+    for run, label in (
+        (study.gauss_seidel, "Gauss-Seidel (sweeps)"),
+        (study.multigrid, "Multigrid (V-cycles)"),
+    ):
+        for axis, (attribute, xlabel) in zip(axes, series):
+            points = [
+                point
+                for point in run.trace
+                if np.isfinite(getattr(point, attribute))
+                and np.isfinite(point.relative_residual_l2)
+                and point.relative_residual_l2 > 0.0
+            ]
+            if points:
+                axis.semilogy(
+                    [getattr(point, attribute) for point in points],
+                    [point.relative_residual_l2 for point in points],
+                    label=label,
+                )
+            axis.set(
+                xlabel=xlabel,
+                ylabel=r"Relative residual $||r_k||_2 / ||r_0||_2$",
+            )
+            axis.grid(True, which="both", alpha=0.3)
+    axes[0].legend()
+    figure.suptitle(
+        "Solve-to-status residual convergence (time from first timed run)"
+    )
+    return _save(figure, directory / "heat_multigrid_convergence.png")
+
+
+def _save_multigrid_temperatures(
+    study: MultigridStudy, directory: Path
+) -> Path:
+    gs_field = study.gauss_seidel.result.field
+    mg_field = study.multigrid.result.field
+    vmin = min(float(np.min(gs_field)), float(np.min(mg_field)))
+    vmax = max(float(np.max(gs_field)), float(np.max(mg_field)))
+    difference = mg_field - gs_field
+    difference_bound = float(np.max(np.abs(difference)))
+    if difference_bound == 0.0:
+        difference_bound = 1.0
+
+    figure, axes = plt.subplots(1, 3, figsize=(14, 4.5))
+    temperature = None
+    for axis, field, title in (
+        (
+            axes[0],
+            gs_field,
+            f"Gauss-Seidel ({study.gauss_seidel.result.status.value})",
+        ),
+        (
+            axes[1],
+            mg_field,
+            f"Multigrid ({study.multigrid.result.status.value})",
+        ),
+    ):
+        temperature = axis.pcolormesh(
+            study.problem.x,
+            study.problem.y,
+            field,
+            shading="nearest",
+            cmap="inferno",
+            vmin=vmin,
+            vmax=vmax,
+        )
+        axis.set(title=title, xlabel="x", ylabel="y")
+        axis.set_aspect("equal", adjustable="box")
+    if temperature is not None:
+        figure.colorbar(
+            temperature, ax=axes[:2].tolist(), label="Temperature", shrink=0.85
+        )
+    if study.max_temperature_difference is None:
+        axes[2].text(
+            0.5,
+            0.5,
+            "Difference unavailable\n(run did not converge)",
+            ha="center",
+            va="center",
+            transform=axes[2].transAxes,
+        )
+        axes[2].set(title="Temperature difference", xlabel="x", ylabel="y")
+    else:
+        difference_image = axes[2].pcolormesh(
+            study.problem.x,
+            study.problem.y,
+            difference,
+            shading="nearest",
+            cmap="coolwarm",
+            vmin=-difference_bound,
+            vmax=difference_bound,
+        )
+        figure.colorbar(
+            difference_image,
+            ax=axes[2],
+            label="Temperature difference",
+            shrink=0.85,
+        )
+        axes[2].set(
+            title="Multigrid - Gauss-Seidel", xlabel="x", ylabel="y"
+        )
+    axes[2].set_aspect("equal", adjustable="box")
+    return _save(figure, directory / "heat_multigrid_temperatures.png")
 
 
 def _save(figure: plt.Figure, path: Path) -> Path:

@@ -160,6 +160,96 @@ system using the conservative diffusion operator. Their operator is matrix-free 
 unequal grid spacing. All three report true PDE residuals and explicit numerical
 breakdown or nonfinite statuses.
 
+## Geometric Multigrid
+
+`solve_multigrid` implements a correction-form geometric V-cycle for the
+constant-conductivity problem. The public field still includes physical
+Dirichlet nodes, but the hierarchy stores only interior unknowns. Consequently,
+physical boundaries cannot be mutated by recursion and correction boundaries
+are zero by construction.
+
+At each noncoarsest level, one V-cycle applies configurable lexicographic
+Gauss-Seidel pre-smoothing, computes the algebraic residual `r = f - A*x`,
+restricts it by two-dimensional full weighting, recursively solves for a
+coarse correction, prolongs that correction by bilinear interpolation, adds it,
+and applies post-smoothing. The default is two pre-sweeps and two post-sweeps.
+The `3 x 3` coarsest grid has one interior unknown and is solved exactly. One
+reported multigrid iteration means one complete V-cycle; stopping always uses a
+fresh true fine-grid residual.
+
+The correction equation is `A_H e_H = R r_h`, followed by
+`x_h <- x_h + P e_H`. Full weighting assigns coefficients `4/16` to the
+coincident center, `2/16` to each axial neighbor, and `1/16` to each diagonal
+neighbor. Prolongation injects coincident coarse nodes, averages two coarse
+values at edge midpoints, and averages four values at cell centers.
+Every coarse operator is a rediscretization of the same constant-coefficient
+negative Laplacian on the coarser regular grid; this implementation does not
+form a Galerkin `R A P` operator.
+
+```text
+V(level, x, f):
+    if level is 3 x 3: solve its one interior unknown exactly; return
+    apply pre-smoothing GS sweeps to A*x = f
+    r = f - A*x
+    e_H = zeros; V(coarse, e_H, full_weight(r))
+    x = x + bilinear(e_H)
+    apply post-smoothing GS sweeps to A*x = f
+```
+
+The first implementation deliberately accepts only equal nested dimensions
+`nx = ny = 2^m + 1` and spatially constant conductivity. Rectangular physical
+domains remain supported, so `lx != ly` and `hx != hy` are valid. Unequal node
+counts, semi-coarsening, variable-conductivity coarse operators, and Galerkin
+operators are explicit future extensions rather than silently approximated
+features.
+
+The GS-versus-multigrid experiment is opt-in:
+
+```bash
+./.venv/bin/python -m HeatEquation.main --multigrid-study \
+  --mg-grid 65x65 --mg-pre-sweeps 2 --mg-post-sweeps 2 \
+  --mg-repetitions 3 --tolerance 1e-8
+```
+
+Benchmark mode runs both solvers independently to the same relative-L2
+tolerance and reports the median total solver time, including hierarchy setup,
+over the requested repetitions. A separate fixed-step diagnostic executes 80
+GS sweeps and 80 V-cycles and retains true residual fields only at steps
+`5, 10, 20, 40, 80`; it does not duplicate an early converged field under later
+labels.
+
+Residual heatmaps always share one zero-centered scale across both methods and
+all checkpoints. A linear scale is used unless the nonzero residual dynamic
+range exceeds `1e4`; then all panels use one symmetric-log normalization with
+`linthresh = max(smallest_nonzero, largest_absolute * 1e-12)`.
+
+Work-normalized curves use estimated fine-grid equivalents (FGE). One work unit
+is charged per interior GS update, residual stencil evaluation, restriction
+output, prolongation/correction output, or scalar coarse solve. Cumulative work
+is divided by the number of fine-grid interior unknowns. Setup is included in
+wall-clock timing but not in stencil work, and one V-cycle is never presented as
+equivalent to one GS sweep.
+
+The study writes `heat_multigrid_metrics.csv`,
+`heat_multigrid_histories.csv`, `heat_multigrid_timings.csv`, and
+`heat_multigrid_snapshots.npz`. Figures contain shared-scale signed residual
+snapshots, convergence against algorithmic iteration/time/FGE, and same-scale
+temperature fields with their difference.
+
+An observed single-run `65 x 65` study (`N=3969`, relative-L2 tolerance
+`1e-8`, two pre/post sweeps) produced:
+
+| method | status | sweeps/cycles | time, s | FGE work | final relative L2 residual |
+|---|---|---:|---:|---:|---:|
+| Gauss-Seidel | converged | 4843 sweeps | 56.158 | 9687.0 | 9.989e-9 |
+| Multigrid | converged | 12 V-cycles | 0.904 | 111.334 | 2.420e-9 |
+
+The maximum temperature difference was `2.802e-5`. These measurements are
+machine- and load-dependent and are not promised speedups. They show that this
+case reached the same residual target and a numerically consistent discrete
+temperature field with substantially less measured work; repeated median runs
+remain the primary experiment output.
+
 ## Convergence Studies
 
 `run_grid_convergence` studies the user problem on nested sizes
@@ -200,8 +290,9 @@ field and contour images for every ordinary nested-grid level under
 
 - `model.py`: immutable input, stopping, status, and result models
 - `discrete_problem.py`: boundaries, matrix-free operator, and residual evaluation
-- `solvers.py`: stationary, CG, PCG, and BiCGSTAB numerical kernels
-- `experiments.py`: timing, legacy comparisons, solver scaling, and the CG/PCG material study
+- `solvers.py`: stationary, multigrid, CG, PCG, and BiCGSTAB solver lifecycles
+- `multigrid.py`: hierarchy, transfer operators, V-cycle, and work accounting
+- `experiments.py`: timing, legacy comparisons, solver scaling, and opt-in studies
 - `convergence.py`: ordinary nested-grid study and smooth verification
 - `serialization.py`, `plotting.py`: legacy and CG/PCG study result consumers
 - `main.py`: CLI composition root

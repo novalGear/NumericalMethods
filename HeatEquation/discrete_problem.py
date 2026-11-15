@@ -115,6 +115,12 @@ class DiscreteHeatSystem:
     def interior_shape(self) -> tuple[int, int]:
         return self.problem.ny - 2, self.problem.nx - 2
 
+    @property
+    def interior_rhs(self) -> FloatArray:
+        """Return the RHS induced by physical Dirichlet boundaries."""
+        boundary_only = np.array(self._boundary, copy=True)
+        return readonly_array(self.residual(boundary_only), ndim=2)
+
     def prepare_field(self, initial: FloatArray | None = None) -> FloatArray:
         if initial is None:
             field = np.array(self._boundary, copy=True)
@@ -143,6 +149,19 @@ class DiscreteHeatSystem:
 
     def apply(self, interior: FloatArray) -> FloatArray:
         return self._stencil.apply(interior)
+
+    def residual_from_interior(
+        self, interior: FloatArray, rhs: FloatArray | None = None
+    ) -> FloatArray:
+        """Return ``rhs - A*x`` without representing boundary unknowns."""
+        values = np.asarray(interior, dtype=np.float64)
+        if values.shape != self.interior_shape:
+            raise ValueError(f"interior must have shape {self.interior_shape}")
+        source = self.interior_rhs if rhs is None else np.asarray(rhs, dtype=np.float64)
+        if source.shape != self.interior_shape:
+            raise ValueError(f"rhs must have shape {self.interior_shape}")
+        with np.errstate(over="ignore", invalid="ignore"):
+            return source - self.apply(values)
 
     def residual(self, field: FloatArray) -> FloatArray:
         values = np.asarray(field, dtype=np.float64)
@@ -253,6 +272,59 @@ class DiscreteHeatSystem:
                         values[1:-1, 1:-1] = previous_interior
                         return False
                     values[iy, ix] = candidate
+        return True
+
+    def relax_interior_in_place(
+        self,
+        interior: FloatArray,
+        rhs: FloatArray,
+        *,
+        omega: float = 1.0,
+    ) -> bool:
+        """Apply one in-place GS/SOR sweep to ``A*x = rhs``."""
+        values = np.asarray(interior)
+        source = np.asarray(rhs, dtype=np.float64)
+        if values.shape != self.interior_shape:
+            raise ValueError(f"interior must have shape {self.interior_shape}")
+        if source.shape != self.interior_shape:
+            raise ValueError(f"rhs must have shape {self.interior_shape}")
+        if not np.issubdtype(values.dtype, np.floating) or not values.flags.writeable:
+            raise ValueError("interior must be a writable floating-point array")
+        if not np.isfinite(omega) or not 0.0 < omega < 2.0:
+            raise ValueError("omega must be finite and satisfy 0 < omega < 2")
+        if not np.all(np.isfinite(values)) or not np.all(np.isfinite(source)):
+            return False
+
+        previous_interior = values.copy()
+        rows, columns = self.interior_shape
+        with np.errstate(over="ignore", invalid="ignore"):
+            for row in range(rows):
+                for column in range(columns):
+                    numerator = source[row, column]
+                    if column > 0:
+                        numerator += self._stencil.west[row, column] * values[
+                            row, column - 1
+                        ]
+                    if column + 1 < columns:
+                        numerator += self._stencil.east[row, column] * values[
+                            row, column + 1
+                        ]
+                    if row > 0:
+                        numerator += self._stencil.south[row, column] * values[
+                            row - 1, column
+                        ]
+                    if row + 1 < rows:
+                        numerator += self._stencil.north[row, column] * values[
+                            row + 1, column
+                        ]
+                    equilibrium = numerator / self._stencil.diagonal[row, column]
+                    candidate = values[row, column] + omega * (
+                        equilibrium - values[row, column]
+                    )
+                    if not np.isfinite(candidate):
+                        values[...] = previous_interior
+                        return False
+                    values[row, column] = candidate
         return True
 
     def jacobi_precondition(self, residual: FloatArray) -> FloatArray:

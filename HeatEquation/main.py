@@ -13,10 +13,11 @@ from .experiments import (
     SolverScalingStudy,
     compare_methods,
     run_cg_pcg_study,
+    run_multigrid_study,
     run_solver_scaling,
     scan_sor,
 )
-from .model import BoundaryConditions, HeatProblem, StoppingCriteria
+from .model import BoundaryConditions, HeatProblem, StoppingCriteria, StoppingRule
 from .plotting import save_experiment_plots
 from .serialization import write_experiment
 
@@ -69,7 +70,26 @@ def main() -> None:
         metavar="NXxNY",
         help="study grid (repeatable; default: 33x17)",
     )
+    parser.add_argument(
+        "--multigrid-study",
+        action="store_true",
+        help="run the separate fixed-grid Gauss-Seidel versus multigrid study",
+    )
+    parser.add_argument(
+        "--mg-grid",
+        type=_parse_grid,
+        default=(65, 65),
+        metavar="NXxNY",
+        help="multigrid study grid (default: 65x65)",
+    )
+    parser.add_argument("--mg-pre-sweeps", type=int, default=2)
+    parser.add_argument("--mg-post-sweeps", type=int, default=2)
+    parser.add_argument("--mg-repetitions", type=int, default=3)
     args = parser.parse_args()
+    if args.multigrid_study:
+        mg_nx, mg_ny = args.mg_grid
+        if (mg_nx - 2) * (mg_ny - 2) <= 1000:
+            parser.error("--mg-grid must contain more than 1000 interior unknowns")
 
     problem = HeatProblem(
         args.lx,
@@ -102,12 +122,47 @@ def main() -> None:
         if args.cg_pcg_gamma is not None:
             study_arguments["gammas"] = tuple(args.cg_pcg_gamma)
         cg_pcg = run_cg_pcg_study(**study_arguments)
+    multigrid = None
+    if args.multigrid_study:
+        mg_nx, mg_ny = args.mg_grid
+        mg_problem = HeatProblem(
+            args.lx,
+            args.ly,
+            mg_nx,
+            mg_ny,
+            problem.boundaries,
+        )
+        multigrid = run_multigrid_study(
+            mg_problem,
+            StoppingCriteria(
+                args.tolerance,
+                args.max_iterations,
+                StoppingRule.RELATIVE_L2,
+            ),
+            pre_sweeps=args.mg_pre_sweeps,
+            post_sweeps=args.mg_post_sweeps,
+            repetitions=args.mg_repetitions,
+        )
     output_paths = (
         *write_experiment(
-            comparison, scan, args.output_dir, ordinary, smooth, scaling, cg_pcg
+            comparison,
+            scan,
+            args.output_dir,
+            ordinary,
+            smooth,
+            scaling,
+            cg_pcg,
+            multigrid,
         ),
         *save_experiment_plots(
-            comparison, scan, args.output_dir, ordinary, smooth, scaling, cg_pcg
+            comparison,
+            scan,
+            args.output_dir,
+            ordinary,
+            smooth,
+            scaling,
+            cg_pcg,
+            multigrid,
         ),
     )
 
@@ -137,6 +192,27 @@ def main() -> None:
     _print_scaling(scaling)
     if cg_pcg is not None:
         _print_cg_pcg(cg_pcg)
+    if multigrid is not None:
+        print("\nGauss-Seidel versus multigrid")
+        print(
+            f"{'Method':<16} {'Status':<10} {'Iterations':>10} "
+            f"{'Median (s)':>12} {'FGE work':>12}"
+        )
+        for label, run in (
+            ("gauss_seidel", multigrid.gauss_seidel),
+            ("multigrid", multigrid.multigrid),
+        ):
+            print(
+                f"{label:<16} {run.result.status.value:<10} "
+                f"{run.result.iterations:>10d} "
+                f"{run.median_elapsed_seconds:>12.4f} "
+                f"{run.total_work_fge:>12.3f}"
+            )
+        difference = multigrid.max_temperature_difference
+        print(
+            "Maximum temperature difference: "
+            + ("unavailable" if difference is None else f"{difference:.3e}")
+        )
     print(f"\nWrote {len(output_paths)} files to {args.output_dir}")
 
 

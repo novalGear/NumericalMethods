@@ -7,7 +7,13 @@ from typing import Any
 import numpy as np
 
 from .convergence import GridConvergenceStudy
-from .experiments import CGPCGStudy, MethodComparison, SolverScalingStudy, SorScan
+from .experiments import (
+    CGPCGStudy,
+    MethodComparison,
+    MultigridStudy,
+    SolverScalingStudy,
+    SorScan,
+)
 
 
 def write_experiment(
@@ -18,6 +24,7 @@ def write_experiment(
     smooth_verification: GridConvergenceStudy | None = None,
     solver_scaling: SolverScalingStudy | None = None,
     cg_pcg_study: CGPCGStudy | None = None,
+    multigrid_study: MultigridStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -230,6 +237,63 @@ def write_experiment(
         )
         paths.extend((metrics_path, history_path, fields_path))
 
+    if multigrid_study is not None:
+        metrics_path = directory / "heat_multigrid_metrics.csv"
+        history_path = directory / "heat_multigrid_histories.csv"
+        timings_path = directory / "heat_multigrid_timings.csv"
+        snapshots_path = directory / "heat_multigrid_snapshots.npz"
+        metric_records = _multigrid_metric_records(multigrid_study)
+        history_records = _multigrid_history_records(multigrid_study)
+        timing_records = _multigrid_timing_records(multigrid_study)
+        _write_csv(
+            metrics_path,
+            (
+                "method",
+                "work_unit",
+                "nx",
+                "ny",
+                "unknowns",
+                "stopping_rule",
+                "tolerance",
+                "status",
+                "iterations",
+                "final_absolute_max_residual",
+                "final_relative_residual_l2",
+                "median_elapsed_seconds",
+                "total_work_fge",
+                "timing_repetitions",
+                "max_temperature_difference",
+            ),
+            metric_records,
+        )
+        _write_csv(
+            history_path,
+            (
+                "method",
+                "work_unit",
+                "iteration",
+                "relative_residual_l2",
+                "absolute_max_residual",
+                "elapsed_seconds",
+                "cumulative_work_fge",
+            ),
+            history_records,
+        )
+        _write_csv(
+            timings_path,
+            ("method", "work_unit", "repetition", "elapsed_seconds"),
+            timing_records,
+        )
+        snapshot_metadata = _write_multigrid_snapshots(
+            snapshots_path, multigrid_study
+        )
+        summary["multigrid_study"] = _multigrid_summary(
+            multigrid_study, metric_records, snapshot_metadata
+        )
+        paths.extend(
+            (metrics_path, history_path, timings_path, snapshots_path)
+        )
+
     summary_path.write_text(
         json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
@@ -386,6 +450,150 @@ def _cg_pcg_summary(
         "condition_estimate_max_unknowns": study.condition_max_unknowns,
         "runs": metric_records,
     }
+
+
+def _multigrid_runs(study: MultigridStudy) -> tuple[tuple[str, str, Any], ...]:
+    return (
+        ("gauss_seidel", "GS sweep", study.gauss_seidel),
+        ("multigrid", "V-cycle", study.multigrid),
+    )
+
+
+def _multigrid_metric_records(study: MultigridStudy) -> list[dict[str, Any]]:
+    records = []
+    for method, work_unit, run in _multigrid_runs(study):
+        final_relative = (
+            run.result.history[-1].relative_residual_l2
+            if run.result.history
+            else None
+        )
+        records.append(
+            {
+                "method": method,
+                "work_unit": work_unit,
+                "nx": study.problem.nx,
+                "ny": study.problem.ny,
+                "unknowns": (study.problem.nx - 2) * (study.problem.ny - 2),
+                "stopping_rule": study.criteria.rule.value,
+                "tolerance": study.criteria.tolerance,
+                "status": run.result.status.value,
+                "iterations": run.result.iterations,
+                "final_absolute_max_residual": run.result.final_residual,
+                "final_relative_residual_l2": final_relative,
+                "median_elapsed_seconds": run.median_elapsed_seconds,
+                "total_work_fge": run.total_work_fge,
+                "timing_repetitions": len(run.durations),
+                "max_temperature_difference": study.max_temperature_difference,
+            }
+        )
+    return _json_safe(records)
+
+
+def _multigrid_history_records(study: MultigridStudy) -> list[dict[str, Any]]:
+    records = [
+        {
+            "method": method,
+            "work_unit": work_unit,
+            "iteration": point.iteration,
+            "relative_residual_l2": point.relative_residual_l2,
+            "absolute_max_residual": point.absolute_max_residual,
+            "elapsed_seconds": point.elapsed_seconds,
+            "cumulative_work_fge": point.cumulative_work_fge,
+        }
+        for method, work_unit, run in _multigrid_runs(study)
+        for point in run.trace
+    ]
+    return _json_safe(records)
+
+
+def _multigrid_timing_records(study: MultigridStudy) -> list[dict[str, Any]]:
+    records = [
+        {
+            "method": method,
+            "work_unit": work_unit,
+            "repetition": repetition,
+            "elapsed_seconds": duration,
+        }
+        for method, work_unit, run in _multigrid_runs(study)
+        for repetition, duration in enumerate(run.durations, start=1)
+    ]
+    return _json_safe(records)
+
+
+def _write_multigrid_snapshots(
+    path: Path, study: MultigridStudy
+) -> list[dict[str, Any]]:
+    archive: dict[str, np.ndarray] = {
+        "x": study.problem.x[1:-1],
+        "y": study.problem.y[1:-1],
+        "field_x": study.problem.x,
+        "field_y": study.problem.y,
+        "initial": study.initial,
+        "gauss_seidel_temperature": study.gauss_seidel.result.field,
+        "multigrid_temperature": study.multigrid.result.field,
+    }
+    metadata = []
+    for snapshot in study.snapshots:
+        key = f"{snapshot.method}_iteration{snapshot.iteration:06d}_residual"
+        archive[key] = snapshot.residual
+        metadata.append(
+            {
+                "key": key,
+                "method": snapshot.method,
+                "iteration": snapshot.iteration,
+                "work_unit": snapshot.work_unit,
+            }
+        )
+    np.savez(path, **archive)
+    return metadata
+
+
+def _multigrid_summary(
+    study: MultigridStudy,
+    metric_records: list[dict[str, Any]],
+    snapshot_metadata: list[dict[str, Any]],
+) -> dict[str, Any]:
+    problem = study.problem
+    boundaries = problem.boundaries
+    return {
+        "problem": {
+            "lx": problem.lx,
+            "ly": problem.ly,
+            "nx": problem.nx,
+            "ny": problem.ny,
+            "hx": problem.hx,
+            "hy": problem.hy,
+            "boundaries": {
+                "left": _input_metadata(boundaries.left),
+                "right": _input_metadata(boundaries.right),
+                "bottom": _input_metadata(boundaries.bottom),
+                "top": _input_metadata(boundaries.top),
+            },
+            "conductivity": _input_metadata(problem.conductivity),
+        },
+        "stopping_criteria": {
+            "tolerance": study.criteria.tolerance,
+            "max_iterations": study.criteria.max_iterations,
+            "rule": study.criteria.rule.value,
+        },
+        "pre_sweeps": study.pre_sweeps,
+        "post_sweeps": study.post_sweeps,
+        "snapshot_steps": list(study.snapshot_steps),
+        "max_temperature_difference": study.max_temperature_difference,
+        "timing_policy": study.timing_policy,
+        "work_policy": study.work_policy,
+        "runs": metric_records,
+        "snapshots": snapshot_metadata,
+        "array_archive": "heat_multigrid_snapshots.npz",
+    }
+
+
+def _input_metadata(value: Any) -> Any:
+    if not callable(value):
+        return value
+    module = getattr(value, "__module__", "")
+    name = getattr(value, "__qualname__", type(value).__qualname__)
+    return {"callable": f"{module}.{name}".lstrip(".")}
 
 
 def _json_safe(value: Any) -> Any:

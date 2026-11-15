@@ -12,12 +12,17 @@ from .model import (
     SolverStatus,
     StoppingCriteria,
     StoppingRule,
+    readonly_array,
 )
+from .multigrid import MultigridCycle
 from .solvers import (
+    _solve_gauss_seidel_observed,
+    _solve_multigrid_observed,
     solve_bicgstab,
     solve_cg,
     solve_gauss_seidel,
     solve_jacobi,
+    solve_multigrid,
     solve_pcg,
     solve_sor,
 )
@@ -119,6 +124,54 @@ class CGPCGStudy:
     timing_policy: str
     condition_max_unknowns: int
     cases: tuple[CGPCGCase, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MultigridTracePoint:
+    iteration: int
+    relative_residual_l2: float
+    absolute_max_residual: float
+    elapsed_seconds: float
+    cumulative_work_fge: float
+
+
+@dataclass(frozen=True, slots=True)
+class ResidualSnapshot:
+    method: str
+    iteration: int
+    work_unit: str
+    residual: np.ndarray
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "residual", readonly_array(self.residual, ndim=2))
+
+
+@dataclass(frozen=True, slots=True)
+class MultigridMethodRun:
+    result: SolverResult
+    durations: tuple[float, ...]
+    median_elapsed_seconds: float
+    total_work_fge: float
+    trace: tuple[MultigridTracePoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MultigridStudy:
+    problem: HeatProblem
+    criteria: StoppingCriteria
+    initial: np.ndarray
+    pre_sweeps: int
+    post_sweeps: int
+    snapshot_steps: tuple[int, ...]
+    gauss_seidel: MultigridMethodRun
+    multigrid: MultigridMethodRun
+    snapshots: tuple[ResidualSnapshot, ...]
+    max_temperature_difference: float | None
+    timing_policy: str
+    work_policy: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "initial", readonly_array(self.initial, ndim=2))
 
 
 def compare_methods(
@@ -315,6 +368,257 @@ def run_cg_pcg_study(
         condition_max_unknowns=CG_PCG_CONDITION_MAX_UNKNOWNS,
         cases=tuple(cases),
     )
+
+
+def run_multigrid_study(
+    problem: HeatProblem | None = None,
+    criteria: StoppingCriteria | None = None,
+    *,
+    pre_sweeps: int = 2,
+    post_sweeps: int = 2,
+    snapshot_steps: tuple[int, ...] = (5, 10, 20, 40, 80),
+    repetitions: int = 3,
+) -> MultigridStudy:
+    """Compare ordinary GS and geometric multigrid on one fixed grid."""
+    if problem is None:
+        problem = HeatProblem(
+            2.0,
+            1.0,
+            65,
+            65,
+            BoundaryConditions(0.0, 100.0, 20.0, 60.0),
+        )
+    if not isinstance(problem, HeatProblem):
+        raise TypeError("problem must be HeatProblem")
+    stopping = (
+        StoppingCriteria(1e-8, 100_000, StoppingRule.RELATIVE_L2)
+        if criteria is None
+        else criteria
+    )
+    if not isinstance(stopping, StoppingCriteria):
+        raise TypeError("criteria must be StoppingCriteria")
+    if isinstance(repetitions, bool) or not isinstance(repetitions, int):
+        raise TypeError("repetitions must be an integer")
+    if repetitions < 1:
+        raise ValueError("repetitions must be positive")
+    steps = tuple(snapshot_steps)
+    if (
+        not steps
+        or any(isinstance(step, bool) or not isinstance(step, int) for step in steps)
+        or any(step <= 0 for step in steps)
+        or tuple(sorted(set(steps))) != steps
+    ):
+        raise ValueError("snapshot_steps must be unique increasing positive integers")
+
+    # Construction validates the hierarchy before starting any benchmark.
+    cycle = MultigridCycle(
+        problem, pre_sweeps=pre_sweeps, post_sweeps=post_sweeps
+    )
+    initial = cycle.finest_system.prepare_field()
+    initial.setflags(write=False)
+
+    unknowns = (problem.nx - 2) * (problem.ny - 2)
+    mg_work_per_cycle = cycle.work_units_per_cycle + unknowns
+    gs_trace: list[MultigridTracePoint] = []
+    mg_trace: list[MultigridTracePoint] = []
+
+    def observe_gs(point, elapsed_seconds: float) -> None:
+        gs_trace.append(
+            MultigridTracePoint(
+                point.iteration,
+                point.relative_residual_l2,
+                point.residual,
+                elapsed_seconds,
+                1.0 + 2.0 * point.iteration,
+            )
+        )
+
+    def observe_mg(point, elapsed_seconds: float) -> None:
+        mg_trace.append(
+            MultigridTracePoint(
+                point.iteration,
+                point.relative_residual_l2,
+                point.residual,
+                elapsed_seconds,
+                1.0 + point.iteration * mg_work_per_cycle / unknowns,
+            )
+        )
+
+    gs_timing_values = [
+        _timed(
+            lambda: _solve_gauss_seidel_observed(
+                problem, stopping, initial, observe_gs
+            )
+        )
+    ]
+    gs_timing_values.extend(
+        _timed(lambda: solve_gauss_seidel(problem, stopping, initial))
+        for _ in range(repetitions - 1)
+    )
+    mg_timing_values = [
+        _timed(
+            lambda: _solve_multigrid_observed(
+                problem,
+                stopping,
+                initial,
+                pre_sweeps=pre_sweeps,
+                post_sweeps=post_sweeps,
+                observer=observe_mg,
+            )
+        )
+    ]
+    mg_timing_values.extend(
+        _timed(
+            lambda: solve_multigrid(
+                problem,
+                stopping,
+                initial,
+                pre_sweeps=pre_sweeps,
+                post_sweeps=post_sweeps,
+            )
+        )
+        for _ in range(repetitions - 1)
+    )
+    gs_timings = tuple(gs_timing_values)
+    mg_timings = tuple(mg_timing_values)
+    gs_result = gs_timings[0].result
+    mg_result = mg_timings[0].result
+
+    _, gs_snapshots = _fixed_step_trace(
+        problem,
+        initial,
+        "gauss_seidel",
+        steps,
+        pre_sweeps,
+        post_sweeps,
+    )
+    _, mg_snapshots = _fixed_step_trace(
+        problem,
+        initial,
+        "multigrid",
+        steps,
+        pre_sweeps,
+        post_sweeps,
+    )
+    gs_run = MultigridMethodRun(
+        result=gs_result,
+        durations=tuple(run.elapsed_seconds for run in gs_timings),
+        median_elapsed_seconds=float(
+            np.median([run.elapsed_seconds for run in gs_timings])
+        ),
+        total_work_fge=1.0 + 2.0 * gs_result.iterations,
+        trace=tuple(gs_trace),
+    )
+    mg_run = MultigridMethodRun(
+        result=mg_result,
+        durations=tuple(run.elapsed_seconds for run in mg_timings),
+        median_elapsed_seconds=float(
+            np.median([run.elapsed_seconds for run in mg_timings])
+        ),
+        total_work_fge=1.0 + mg_result.iterations * mg_work_per_cycle / unknowns,
+        trace=tuple(mg_trace),
+    )
+    return MultigridStudy(
+        problem=problem,
+        criteria=stopping,
+        initial=initial,
+        pre_sweeps=pre_sweeps,
+        post_sweeps=post_sweeps,
+        snapshot_steps=steps,
+        gauss_seidel=gs_run,
+        multigrid=mg_run,
+        snapshots=gs_snapshots + mg_snapshots,
+        max_temperature_difference=(
+            float(np.max(np.abs(gs_result.field - mg_result.field)))
+            if gs_result.converged and mg_result.converged
+            else None
+        ),
+        timing_policy=(
+            f"Median of {repetitions} independent solves; solver and hierarchy "
+            "setup included, plotting and serialization excluded."
+        ),
+        work_policy=(
+            "One unit per interior GS update, residual stencil evaluation, "
+            "restriction output, prolongation/correction output, or scalar "
+            "coarse solve; cumulative units are divided by fine-grid unknowns."
+        ),
+    )
+
+
+def _fixed_step_trace(
+    problem: HeatProblem,
+    initial: np.ndarray,
+    method: str,
+    snapshot_steps: tuple[int, ...],
+    pre_sweeps: int,
+    post_sweeps: int,
+) -> tuple[tuple[MultigridTracePoint, ...], tuple[ResidualSnapshot, ...]]:
+    started = perf_counter()
+    cycle = (
+        MultigridCycle(
+            problem, pre_sweeps=pre_sweeps, post_sweeps=post_sweeps
+        )
+        if method == "multigrid"
+        else None
+    )
+    system = cycle.finest_system if cycle is not None else DiscreteHeatSystem(problem)
+    field = system.prepare_field(initial)
+    initial_residual = system.residual(field)
+    initial_l2 = _stable_l2(initial_residual)
+    unknowns = initial_residual.size
+    trace = [
+        MultigridTracePoint(
+            0,
+            0.0 if initial_l2 == 0.0 else 1.0,
+            float(np.max(np.abs(initial_residual))),
+            perf_counter() - started,
+            0.0,
+        )
+    ]
+    snapshots: list[ResidualSnapshot] = []
+    cumulative_work = 0
+    selected_steps = set(snapshot_steps)
+    for iteration in range(1, snapshot_steps[-1] + 1):
+        if cycle is None:
+            finite = system.relax_in_place(field, 1.0)
+            step_work = unknowns
+            work_unit = "GS sweep"
+        else:
+            outcome = cycle.apply(field[1:-1, 1:-1])
+            finite = outcome.finite
+            step_work = outcome.work_units
+            work_unit = "V-cycle"
+        if not finite:
+            raise RuntimeError(f"{method} fixed-step diagnostic became non-finite")
+        residual = system.residual(field)
+        if not np.all(np.isfinite(residual)):
+            raise RuntimeError(f"{method} fixed-step residual became non-finite")
+        cumulative_work += step_work + unknowns
+        residual_l2 = _stable_l2(residual)
+        relative = 0.0 if initial_l2 == 0.0 else residual_l2 / initial_l2
+        trace.append(
+            MultigridTracePoint(
+                iteration,
+                relative,
+                float(np.max(np.abs(residual))),
+                perf_counter() - started,
+                cumulative_work / unknowns,
+            )
+        )
+        if iteration in selected_steps:
+            snapshots.append(
+                ResidualSnapshot(method, iteration, work_unit, residual)
+            )
+    return tuple(trace), tuple(snapshots)
+
+
+def _stable_l2(values: np.ndarray) -> float:
+    scale = float(np.max(np.abs(values)))
+    if scale == 0.0:
+        return 0.0
+    if not np.isfinite(scale):
+        return float("inf")
+    return float(scale * np.linalg.norm(values / scale))
 
 
 def _validate_study_grids(
