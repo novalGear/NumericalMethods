@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import numpy as np
 
 from .model import FloatArray, HeatProblem, readonly_array
@@ -23,59 +25,266 @@ def apply_boundary_conditions(problem: HeatProblem) -> FloatArray:
 
 
 def initial_field(problem: HeatProblem) -> FloatArray:
-    field = np.array(apply_boundary_conditions(problem), copy=True)
-    boundary_values = np.concatenate((field[0], field[-1], field[1:-1, 0], field[1:-1, -1]))
-    scale = float(np.max(np.abs(boundary_values)))
-    mean = 0.0 if scale == 0.0 else scale * float(np.mean(boundary_values / scale))
-    if not np.isfinite(mean):
-        raise ValueError("boundary values do not have a finite initial mean")
-    field[1:-1, 1:-1] = mean
-    return field
+    return DiscreteHeatSystem(problem).prepare_field()
+
+
+@dataclass(frozen=True, slots=True)
+class _StencilCoefficients:
+    interior_shape: tuple[int, int]
+    west: FloatArray
+    east: FloatArray
+    south: FloatArray
+    north: FloatArray
+    diagonal: FloatArray
+    normalized_west: FloatArray
+    normalized_east: FloatArray
+    normalized_south: FloatArray
+    normalized_north: FloatArray
+
+    def apply(self, interior: FloatArray) -> FloatArray:
+        values = np.asarray(interior, dtype=np.float64)
+        if values.shape != self.interior_shape:
+            raise ValueError(f"interior must have shape {self.interior_shape}")
+        with np.errstate(over="ignore", invalid="ignore"):
+            result = self.diagonal * values
+            result[:, :-1] -= self.east[:, :-1] * values[:, 1:]
+            result[:, 1:] -= self.west[:, 1:] * values[:, :-1]
+            result[:-1, :] -= self.north[:-1, :] * values[1:, :]
+            result[1:, :] -= self.south[1:, :] * values[:-1, :]
+        return result
+
+
+def _assemble_stencil(problem: HeatProblem) -> _StencilCoefficients:
+    if not isinstance(problem, HeatProblem):
+        raise TypeError("problem must be HeatProblem")
+    conductivity = problem.conductivity_values
+    center = conductivity[1:-1, 1:-1]
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        inverse_hx_squared = (
+            np.float64(1.0) / np.float64(problem.hx) / np.float64(problem.hx)
+        )
+        inverse_hy_squared = (
+            np.float64(1.0) / np.float64(problem.hy) / np.float64(problem.hy)
+        )
+        west = _harmonic_mean(center, conductivity[1:-1, :-2]) * inverse_hx_squared
+        east = _harmonic_mean(center, conductivity[1:-1, 2:]) * inverse_hx_squared
+        south = _harmonic_mean(center, conductivity[:-2, 1:-1]) * inverse_hy_squared
+        north = _harmonic_mean(center, conductivity[2:, 1:-1]) * inverse_hy_squared
+        diagonal = west + east + south + north
+        normalized_west = west / diagonal
+        normalized_east = east / diagonal
+        normalized_south = south / diagonal
+        normalized_north = north / diagonal
+    coefficients = (
+        west,
+        east,
+        south,
+        north,
+        diagonal,
+        normalized_west,
+        normalized_east,
+        normalized_south,
+        normalized_north,
+    )
+    if not all(
+        np.all(np.isfinite(values) & (values > 0.0)) for values in coefficients
+    ):
+        raise ValueError("conductivity and grid must produce a positive finite stencil")
+    readonly = tuple(readonly_array(values, ndim=2) for values in coefficients)
+    return _StencilCoefficients((problem.ny - 2, problem.nx - 2), *readonly)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class DiscreteHeatSystem:
+    """Immutable matrix-free discretization for one solver invocation."""
+
+    problem: HeatProblem
+    _boundary: FloatArray
+    _stencil: _StencilCoefficients
+
+    def __init__(self, problem: HeatProblem) -> None:
+        if not isinstance(problem, HeatProblem):
+            raise TypeError("problem must be HeatProblem")
+        stencil = _assemble_stencil(problem)
+        boundary = apply_boundary_conditions(problem)
+        object.__setattr__(self, "problem", problem)
+        object.__setattr__(self, "_boundary", boundary)
+        object.__setattr__(self, "_stencil", stencil)
+
+    @property
+    def interior_shape(self) -> tuple[int, int]:
+        return self.problem.ny - 2, self.problem.nx - 2
+
+    def prepare_field(self, initial: FloatArray | None = None) -> FloatArray:
+        if initial is None:
+            field = np.array(self._boundary, copy=True)
+            boundary_values = np.concatenate(
+                (field[0], field[-1], field[1:-1, 0], field[1:-1, -1])
+            )
+            scale = float(np.max(np.abs(boundary_values)))
+            mean = (
+                0.0
+                if scale == 0.0
+                else scale * float(np.mean(boundary_values / scale))
+            )
+            if not np.isfinite(mean):
+                raise ValueError("boundary values do not have a finite initial mean")
+            field[1:-1, 1:-1] = mean
+            return field
+        field = np.array(initial, dtype=np.float64, copy=True)
+        expected = (self.problem.ny, self.problem.nx)
+        if field.shape != expected:
+            raise ValueError(f"initial field must have shape {expected}")
+        if not np.all(np.isfinite(field)):
+            raise ValueError("initial field must contain only finite values")
+        field[0, :], field[-1, :] = self._boundary[0, :], self._boundary[-1, :]
+        field[:, 0], field[:, -1] = self._boundary[:, 0], self._boundary[:, -1]
+        return field
+
+    def apply(self, interior: FloatArray) -> FloatArray:
+        return self._stencil.apply(interior)
+
+    def residual(self, field: FloatArray) -> FloatArray:
+        values = np.asarray(field, dtype=np.float64)
+        expected = (self.problem.ny, self.problem.nx)
+        if values.shape != expected:
+            raise ValueError(f"field must have shape {expected}")
+        center = values[1:-1, 1:-1]
+        with np.errstate(over="ignore", invalid="ignore"):
+            return -(
+                self._stencil.west * (center - values[1:-1, :-2])
+                + self._stencil.east * (center - values[1:-1, 2:])
+                + self._stencil.south * (center - values[:-2, 1:-1])
+                + self._stencil.north * (center - values[2:, 1:-1])
+            )
+
+    def residual_max(self, field: FloatArray) -> float:
+        with np.errstate(over="ignore", invalid="ignore"):
+            return float(np.max(np.abs(self.residual(field))))
+
+    def residual_l2(self, field: FloatArray) -> float:
+        residual = self.residual(field)
+        scale = float(np.max(np.abs(residual)))
+        if scale == 0.0:
+            return 0.0
+        if not np.isfinite(scale):
+            return float("inf")
+        with np.errstate(over="ignore", invalid="ignore"):
+            return float(scale * np.linalg.norm(residual / scale))
+
+    def jacobi_target(self, field: FloatArray) -> FloatArray:
+        values = np.asarray(field, dtype=np.float64)
+        expected = (self.problem.ny, self.problem.nx)
+        if values.shape != expected:
+            raise ValueError(f"field must have shape {expected}")
+        physical = np.array(values, copy=True)
+        physical[0, :], physical[-1, :] = self._boundary[0, :], self._boundary[-1, :]
+        physical[:, 0], physical[:, -1] = self._boundary[:, 0], self._boundary[:, -1]
+        with np.errstate(over="ignore", invalid="ignore"):
+            return (
+                self._stencil.normalized_west * physical[1:-1, :-2]
+                + self._stencil.normalized_east * physical[1:-1, 2:]
+                + self._stencil.normalized_south * physical[:-2, 1:-1]
+                + self._stencil.normalized_north * physical[2:, 1:-1]
+            )
+
+    def local_equilibrium(self, field: FloatArray, iy: int, ix: int) -> float:
+        values = np.asarray(field, dtype=np.float64)
+        expected = (self.problem.ny, self.problem.nx)
+        if values.shape != expected:
+            raise ValueError(f"field must have shape {expected}")
+        if not 1 <= iy < self.problem.ny - 1 or not 1 <= ix < self.problem.nx - 1:
+            raise IndexError("local equilibrium requires an interior node")
+        row, column = iy - 1, ix - 1
+        west_value = self._boundary[iy, ix - 1] if ix == 1 else values[iy, ix - 1]
+        east_value = (
+            self._boundary[iy, ix + 1]
+            if ix == self.problem.nx - 2
+            else values[iy, ix + 1]
+        )
+        south_value = self._boundary[iy - 1, ix] if iy == 1 else values[iy - 1, ix]
+        north_value = (
+            self._boundary[iy + 1, ix]
+            if iy == self.problem.ny - 2
+            else values[iy + 1, ix]
+        )
+        with np.errstate(over="ignore", invalid="ignore"):
+            value = (
+                self._stencil.normalized_west[row, column] * west_value
+                + self._stencil.normalized_east[row, column] * east_value
+                + self._stencil.normalized_south[row, column] * south_value
+                + self._stencil.normalized_north[row, column] * north_value
+            )
+        return float(value)
+
+    def relax_in_place(self, field: FloatArray, omega: float) -> bool:
+        """Apply one row-major GS/SOR sweep, rolling back a non-finite update."""
+        values = np.asarray(field)
+        expected = (self.problem.ny, self.problem.nx)
+        if values.shape != expected:
+            raise ValueError(f"field must have shape {expected}")
+        if not np.issubdtype(values.dtype, np.floating) or not values.flags.writeable:
+            raise ValueError("field must be a writable floating-point array")
+        if not np.isfinite(omega) or not 0.0 < omega < 2.0:
+            raise ValueError("omega must be finite and satisfy 0 < omega < 2")
+        if not np.all(np.isfinite(values)):
+            return False
+
+        previous_interior = values[1:-1, 1:-1].copy()
+        with np.errstate(over="ignore", invalid="ignore"):
+            for iy in range(1, self.problem.ny - 1):
+                row = iy - 1
+                for ix in range(1, self.problem.nx - 1):
+                    column = ix - 1
+                    equilibrium = (
+                        self._stencil.normalized_west[row, column]
+                        * values[iy, ix - 1]
+                        + self._stencil.normalized_east[row, column]
+                        * values[iy, ix + 1]
+                        + self._stencil.normalized_south[row, column]
+                        * values[iy - 1, ix]
+                        + self._stencil.normalized_north[row, column]
+                        * values[iy + 1, ix]
+                    )
+                    candidate = values[iy, ix] + omega * (
+                        equilibrium - values[iy, ix]
+                    )
+                    if not np.isfinite(candidate):
+                        values[1:-1, 1:-1] = previous_interior
+                        return False
+                    values[iy, ix] = candidate
+        return True
+
+    def jacobi_precondition(self, residual: FloatArray) -> FloatArray:
+        values = np.asarray(residual, dtype=np.float64)
+        if values.shape != self.interior_shape:
+            raise ValueError(f"residual must have shape {self.interior_shape}")
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            return values / self._stencil.diagonal
 
 
 def apply_interior_operator(problem: HeatProblem, interior: FloatArray) -> FloatArray:
-    """Apply the negative discrete Laplacian with zero exterior values."""
-    values = np.asarray(interior, dtype=np.float64)
-    expected = (problem.ny - 2, problem.nx - 2)
-    if values.shape != expected:
-        raise ValueError(f"interior must have shape {expected}")
-    zero_extended = np.zeros((problem.ny, problem.nx), dtype=np.float64)
-    zero_extended[1:-1, 1:-1] = values
-    return _negative_laplacian(problem, zero_extended)
+    """Apply the linear interior operator with zero boundary extension."""
+    return _assemble_stencil(problem).apply(interior)
 
 
 def interior_residual(problem: HeatProblem, field: FloatArray) -> FloatArray:
     """Return b - A*u for the interior Dirichlet system."""
-    if field.shape != (problem.ny, problem.nx):
-        raise ValueError(f"field must have shape {(problem.ny, problem.nx)}")
-    return -_negative_laplacian(problem, field)
+    return DiscreteHeatSystem(problem).residual(field)
 
 
-def _negative_laplacian(problem: HeatProblem, field: FloatArray) -> FloatArray:
-    interior = field[1:-1, 1:-1]
-    with np.errstate(over="ignore", invalid="ignore"):
-        difference_x = (
-            interior - field[1:-1, :-2] + interior - field[1:-1, 2:]
-        )
-        difference_y = (
-            interior - field[:-2, 1:-1] + interior - field[2:, 1:-1]
-        )
-        return difference_x / problem.hx**2 + difference_y / problem.hy**2
+def _harmonic_mean(left: FloatArray, right: FloatArray) -> FloatArray:
+    low = np.minimum(left, right)
+    high = np.maximum(left, right)
+    with np.errstate(under="ignore"):
+        ratio = low / high
+    return low / (0.5 + 0.5 * ratio)
 
 
 def residual_max(problem: HeatProblem, field: FloatArray) -> float:
-    with np.errstate(over="ignore", invalid="ignore"):
-        maximum = np.max(np.abs(interior_residual(problem, field)))
-    return float(maximum)
+    return DiscreteHeatSystem(problem).residual_max(field)
 
 
 def residual_l2(problem: HeatProblem, field: FloatArray) -> float:
     """Return the Euclidean norm of the true interior PDE residual."""
-    residual = interior_residual(problem, field)
-    scale = float(np.max(np.abs(residual)))
-    if scale == 0.0:
-        return 0.0
-    if not np.isfinite(scale):
-        return float("inf")
-    with np.errstate(over="ignore", invalid="ignore"):
-        return float(scale * np.linalg.norm(residual / scale))
+    return DiscreteHeatSystem(problem).residual_l2(field)

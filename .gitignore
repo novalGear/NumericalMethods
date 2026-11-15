@@ -15,3 +15,4 @@ heat_equation_opencode_task.md
 thermal_convergence_plots.md
 .opencode/
 tests/*
+!tests/test_heat_equation.py

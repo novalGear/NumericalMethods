@@ -9,8 +9,10 @@ from .convergence import (
     run_smooth_harmonic_verification,
 )
 from .experiments import (
+    CGPCGStudy,
     SolverScalingStudy,
     compare_methods,
+    run_cg_pcg_study,
     run_solver_scaling,
     scan_sor,
 )
@@ -20,6 +22,17 @@ from .serialization import write_experiment
 
 
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "results"
+
+
+def _parse_grid(value: str) -> tuple[int, int]:
+    try:
+        nx_text, ny_text = value.lower().split("x")
+        nx, ny = int(nx_text), int(ny_text)
+    except (ValueError, AttributeError) as error:
+        raise ValueError("grid must use NXxNY notation") from error
+    if nx < 3 or ny < 3:
+        raise ValueError("grid dimensions must be at least 3")
+    return nx, ny
 
 
 def main() -> None:
@@ -38,6 +51,24 @@ def main() -> None:
     parser.add_argument("--max-iterations", type=int, default=100_000)
     parser.add_argument("--omega", type=float, default=1.5)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument(
+        "--cg-pcg-experiment",
+        action="store_true",
+        help="run the separate heterogeneous-conductivity CG/PCG study",
+    )
+    parser.add_argument(
+        "--cg-pcg-gamma",
+        type=float,
+        action="append",
+        help="conductivity contrast (repeatable; default: 1,10,100,1000)",
+    )
+    parser.add_argument(
+        "--cg-pcg-grid",
+        type=_parse_grid,
+        action="append",
+        metavar="NXxNY",
+        help="study grid (repeatable; default: 33x17)",
+    )
     args = parser.parse_args()
 
     problem = HeatProblem(
@@ -63,12 +94,20 @@ def main() -> None:
     )
     smooth = run_smooth_harmonic_verification()
     scaling = run_solver_scaling()
+    cg_pcg = None
+    if args.cg_pcg_experiment:
+        study_arguments = {}
+        if args.cg_pcg_grid is not None:
+            study_arguments["grids"] = tuple(args.cg_pcg_grid)
+        if args.cg_pcg_gamma is not None:
+            study_arguments["gammas"] = tuple(args.cg_pcg_gamma)
+        cg_pcg = run_cg_pcg_study(**study_arguments)
     output_paths = (
         *write_experiment(
-            comparison, scan, args.output_dir, ordinary, smooth, scaling
+            comparison, scan, args.output_dir, ordinary, smooth, scaling, cg_pcg
         ),
         *save_experiment_plots(
-            comparison, scan, args.output_dir, ordinary, smooth, scaling
+            comparison, scan, args.output_dir, ordinary, smooth, scaling, cg_pcg
         ),
     )
 
@@ -96,6 +135,8 @@ def main() -> None:
     _print_study("Ordinary nested-grid study", ordinary, exact=False)
     _print_study("Smooth harmonic exact verification", smooth, exact=True)
     _print_scaling(scaling)
+    if cg_pcg is not None:
+        _print_cg_pcg(cg_pcg)
     print(f"\nWrote {len(output_paths)} files to {args.output_dir}")
 
 
@@ -138,6 +179,25 @@ def _print_scaling(study: SolverScalingStudy) -> None:
             f"{point.final_absolute_max_residual:>13.3e} "
             f"{point.elapsed_seconds:>12.4f}"
         )
+
+
+def _print_cg_pcg(study: CGPCGStudy) -> None:
+    print(
+        f"\nCG vs PCG heterogeneous conductivity "
+        f"({study.criteria.rule.value}, tolerance={study.criteria.tolerance:g})\n"
+        f"{'Grid':<10} {'gamma':>8} {'Method':<8} {'Status':<10} "
+        f"{'Iterations':>10} {'Rel L2 res.':>13} {'Runtime (s)':>12}"
+    )
+    for case in study.cases:
+        grid = f"{case.grid[0]}x{case.grid[1]}"
+        for run in (case.cg, case.pcg):
+            result = run.result
+            print(
+                f"{grid:<10} {case.gamma:>8g} {result.method:<8} "
+                f"{result.status.value:<10} {result.iterations:>10d} "
+                f"{result.history[-1].relative_residual_l2:>13.3e} "
+                f"{run.elapsed_seconds:>12.4f}"
+            )
 
 
 if __name__ == "__main__":

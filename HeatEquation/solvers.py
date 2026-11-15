@@ -1,13 +1,6 @@
 import numpy as np
 
-from .discrete_problem import (
-    apply_boundary_conditions,
-    apply_interior_operator,
-    initial_field,
-    interior_residual,
-    residual_l2,
-    residual_max,
-)
+from .discrete_problem import DiscreteHeatSystem
 from .model import (
     FloatArray,
     HeatProblem,
@@ -56,31 +49,37 @@ def solve_cg(
     stopping = StoppingCriteria() if criteria is None else criteria
     if not isinstance(stopping, StoppingCriteria):
         raise TypeError("criteria must be StoppingCriteria")
-    field = _prepare_initial(problem, initial)
-    residual_vector = interior_residual(problem, field)
-    residual = float(np.max(np.abs(residual_vector)))
-    initial_residual_l2 = residual_l2(problem, field)
-    initial_relative_residual = 0.0 if initial_residual_l2 == 0.0 else 1.0
-    history = [
-        IterationPoint(0, residual, initial_relative_residual, None, None)
-    ]
-    if not np.isfinite(residual):
-        return _result(problem, "cg", field, SolverStatus.NONFINITE, 0, history, 1.0)
-    if _converged(stopping, residual, initial_relative_residual):
-        return _result(problem, "cg", field, SolverStatus.CONVERGED, 0, history, 1.0)
+    system = DiscreteHeatSystem(problem)
+    field = system.prepare_field(initial)
+    residual_vector, initial_residual_l2, history = _initial_diagnostics(system, field)
+    initial_point = history[0]
+    if not _finite_initial(initial_point):
+        return _system_result(
+            system, "cg", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
+    if _converged(
+        stopping, initial_point.residual, initial_point.relative_residual_l2
+    ):
+        return _system_result(
+            system, "cg", field, SolverStatus.CONVERGED, 0, history, 1.0
+        )
 
     direction = residual_vector.copy()
     with np.errstate(over="ignore", invalid="ignore"):
         residual_squared = float(np.vdot(residual_vector, residual_vector))
     if not np.isfinite(residual_squared):
-        return _result(problem, "cg", field, SolverStatus.NONFINITE, 0, history, 1.0)
+        return _system_result(
+            system, "cg", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
     if residual_squared <= 0.0:
-        return _result(problem, "cg", field, SolverStatus.BREAKDOWN, 0, history, 1.0)
+        return _system_result(
+            system, "cg", field, SolverStatus.BREAKDOWN, 0, history, 1.0
+        )
 
     completed_iterations = 0
     status = SolverStatus.MAX_ITER
     for iteration in range(1, stopping.max_iterations + 1):
-        applied = apply_interior_operator(problem, direction)
+        applied = system.apply(direction)
         if not np.all(np.isfinite(applied)):
             status = SolverStatus.NONFINITE
             break
@@ -114,19 +113,19 @@ def solve_cg(
             delta = float(np.max(np.abs(field - previous)))
             norm = float(np.max(np.abs(field)))
             relative_delta = delta / max(norm, np.finfo(np.float64).eps)
-        residual = residual_max(problem, field)
-        relative_residual_l2 = residual_l2(problem, field) / initial_residual_l2
-        history.append(
-            IterationPoint(
-                iteration, residual, relative_residual_l2, delta, relative_delta
-            )
+        point = _true_iteration_point(
+            system,
+            field,
+            initial_residual_l2,
+            iteration,
+            delta,
+            relative_delta,
         )
-        if not np.all(np.isfinite((delta, relative_delta, residual))) or not np.all(
-            np.isfinite(next_residual_vector)
-        ):
+        history.append(point)
+        if not _finite_point(point) or not np.all(np.isfinite(next_residual_vector)):
             status = SolverStatus.NONFINITE
             break
-        if _converged(stopping, residual, relative_residual_l2):
+        if _converged(stopping, point.residual, point.relative_residual_l2):
             status = SolverStatus.CONVERGED
             break
 
@@ -152,8 +151,112 @@ def solve_cg(
         residual_vector = next_residual_vector
         residual_squared = next_residual_squared
 
-    return _result(
-        problem, "cg", field, status, completed_iterations, history, 1.0
+    return _system_result(
+        system, "cg", field, status, completed_iterations, history, 1.0
+    )
+
+
+def solve_pcg(
+    problem: HeatProblem,
+    criteria: StoppingCriteria | None = None,
+    initial: FloatArray | None = None,
+) -> SolverResult:
+    """Solve the system with Jacobi PCG, equivalent to CG on M^-1/2 A M^-1/2."""
+    stopping = StoppingCriteria() if criteria is None else criteria
+    if not isinstance(stopping, StoppingCriteria):
+        raise TypeError("criteria must be StoppingCriteria")
+    system = DiscreteHeatSystem(problem)
+    field = system.prepare_field(initial)
+    residual_vector, initial_residual_l2, history = _initial_diagnostics(system, field)
+    initial_point = history[0]
+    if not _finite_initial(initial_point):
+        return _system_result(
+            system, "pcg", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
+    if _converged(
+        stopping, initial_point.residual, initial_point.relative_residual_l2
+    ):
+        return _system_result(
+            system, "pcg", field, SolverStatus.CONVERGED, 0, history, 1.0
+        )
+
+    preconditioned = system.jacobi_precondition(residual_vector)
+    if not np.all(np.isfinite(preconditioned)):
+        return _system_result(
+            system, "pcg", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
+    rho = _finite_dot(residual_vector, preconditioned)
+    if rho is None:
+        return _system_result(
+            system, "pcg", field, SolverStatus.NONFINITE, 0, history, 1.0
+        )
+    if rho <= 0.0:
+        return _system_result(
+            system, "pcg", field, SolverStatus.BREAKDOWN, 0, history, 1.0
+        )
+    direction = preconditioned.copy()
+    completed_iterations = 0
+    status = SolverStatus.MAX_ITER
+
+    for iteration in range(1, stopping.max_iterations + 1):
+        applied = system.apply(direction)
+        if not np.all(np.isfinite(applied)):
+            status = SolverStatus.NONFINITE
+            break
+        denominator = _finite_dot(direction, applied)
+        if denominator is None:
+            status = SolverStatus.NONFINITE
+            break
+        if _invalid_cg_denominator(direction, applied, denominator):
+            status = SolverStatus.BREAKDOWN
+            break
+
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            step = rho / denominator
+            candidate = field[1:-1, 1:-1] + step * direction
+            next_residual = residual_vector - step * applied
+        if not np.isfinite(step) or not np.all(
+            np.isfinite((candidate, next_residual))
+        ):
+            status = SolverStatus.NONFINITE
+            break
+
+        previous = field.copy()
+        field[1:-1, 1:-1] = candidate
+        completed_iterations = iteration
+        point = _iteration_point_from_fields(
+            system, field, previous, initial_residual_l2, iteration
+        )
+        history.append(point)
+        if not _finite_point(point):
+            status = SolverStatus.NONFINITE
+            break
+        if _converged(stopping, point.residual, point.relative_residual_l2):
+            status = SolverStatus.CONVERGED
+            break
+
+        preconditioned = system.jacobi_precondition(next_residual)
+        if not np.all(np.isfinite(preconditioned)):
+            status = SolverStatus.NONFINITE
+            break
+        next_rho = _finite_dot(next_residual, preconditioned)
+        if next_rho is None:
+            status = SolverStatus.NONFINITE
+            break
+        if next_rho <= 0.0:
+            status = SolverStatus.BREAKDOWN
+            break
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            beta = next_rho / rho
+            direction = preconditioned + beta * direction
+        if not np.isfinite(beta) or not np.all(np.isfinite(direction)):
+            status = SolverStatus.NONFINITE
+            break
+        residual_vector = next_residual
+        rho = next_rho
+
+    return _system_result(
+        system, "pcg", field, status, completed_iterations, history, 1.0
     )
 
 
@@ -166,21 +269,19 @@ def solve_bicgstab(
     stopping = StoppingCriteria() if criteria is None else criteria
     if not isinstance(stopping, StoppingCriteria):
         raise TypeError("criteria must be StoppingCriteria")
-    field = _prepare_initial(problem, initial)
-    residual_vector = interior_residual(problem, field)
-    residual = float(np.max(np.abs(residual_vector)))
-    initial_residual_l2 = residual_l2(problem, field)
-    initial_relative_residual = 0.0 if initial_residual_l2 == 0.0 else 1.0
-    history = [
-        IterationPoint(0, residual, initial_relative_residual, None, None)
-    ]
-    if not np.isfinite(residual):
-        return _result(
-            problem, "bicgstab", field, SolverStatus.NONFINITE, 0, history, 1.0
+    system = DiscreteHeatSystem(problem)
+    field = system.prepare_field(initial)
+    residual_vector, initial_residual_l2, history = _initial_diagnostics(system, field)
+    initial_point = history[0]
+    if not _finite_initial(initial_point):
+        return _system_result(
+            system, "bicgstab", field, SolverStatus.NONFINITE, 0, history, 1.0
         )
-    if _converged(stopping, residual, initial_relative_residual):
-        return _result(
-            problem, "bicgstab", field, SolverStatus.CONVERGED, 0, history, 1.0
+    if _converged(
+        stopping, initial_point.residual, initial_point.relative_residual_l2
+    ):
+        return _system_result(
+            system, "bicgstab", field, SolverStatus.CONVERGED, 0, history, 1.0
         )
 
     shadow = residual_vector.copy()
@@ -209,7 +310,7 @@ def solve_bicgstab(
                 status = SolverStatus.NONFINITE
                 break
 
-        applied = apply_interior_operator(problem, direction)
+        applied = system.apply(direction)
         if not np.all(np.isfinite(applied)):
             status = SolverStatus.NONFINITE
             break
@@ -234,8 +335,8 @@ def solve_bicgstab(
         previous = field.copy()
         intermediate_field = field.copy()
         intermediate_field[1:-1, 1:-1] = intermediate_interior
-        point = _iteration_point(
-            problem, intermediate_field, previous, initial_residual_l2, iteration
+        point = _iteration_point_from_fields(
+            system, intermediate_field, previous, initial_residual_l2, iteration
         )
         if not _finite_point(point):
             status = SolverStatus.NONFINITE
@@ -247,7 +348,7 @@ def solve_bicgstab(
             status = SolverStatus.CONVERGED
             break
 
-        image_s = apply_interior_operator(problem, intermediate_residual)
+        image_s = system.apply(intermediate_residual)
         if not np.all(np.isfinite(image_s)):
             status = SolverStatus.NONFINITE
             break
@@ -277,8 +378,8 @@ def solve_bicgstab(
             break
 
         field[1:-1, 1:-1] = candidate_interior
-        point = _iteration_point(
-            problem, field, previous, initial_residual_l2, iteration
+        point = _iteration_point_from_fields(
+            system, field, previous, initial_residual_l2, iteration
         )
         if not _finite_point(point):
             field = previous
@@ -293,8 +394,8 @@ def solve_bicgstab(
         residual_vector = next_residual
         rho_previous = rho
 
-    return _result(
-        problem,
+    return _system_result(
+        system,
         "bicgstab",
         field,
         status,
@@ -362,29 +463,21 @@ def _solve(
     stopping = StoppingCriteria() if criteria is None else criteria
     if not isinstance(stopping, StoppingCriteria):
         raise TypeError("criteria must be StoppingCriteria")
-    field = _prepare_initial(problem, initial)
+    system = DiscreteHeatSystem(problem)
+    field = system.prepare_field(initial)
 
-    # These normalized weights are algebraically equivalent to inverse-square
-    # coefficients but avoid overflow in the update formula.
-    if problem.hx >= problem.hy:
-        ratio = (problem.hy / problem.hx) ** 2
-        weight_x = ratio / (2.0 * (1.0 + ratio))
-        weight_y = 1.0 / (2.0 * (1.0 + ratio))
-    else:
-        ratio = (problem.hx / problem.hy) ** 2
-        weight_x = 1.0 / (2.0 * (1.0 + ratio))
-        weight_y = ratio / (2.0 * (1.0 + ratio))
-
-    residual = residual_max(problem, field)
-    initial_residual_l2 = residual_l2(problem, field)
-    initial_relative_residual = 0.0 if initial_residual_l2 == 0.0 else 1.0
-    history = [
-        IterationPoint(0, residual, initial_relative_residual, None, None)
-    ]
-    if not np.isfinite(residual):
-        return _result(problem, method, field, SolverStatus.NONFINITE, 0, history, omega)
-    if _converged(stopping, residual, initial_relative_residual):
-        return _result(problem, method, field, SolverStatus.CONVERGED, 0, history, omega)
+    _, initial_residual_l2, history = _initial_diagnostics(system, field)
+    initial_point = history[0]
+    if not _finite_initial(initial_point):
+        return _system_result(
+            system, method, field, SolverStatus.NONFINITE, 0, history, omega
+        )
+    if _converged(
+        stopping, initial_point.residual, initial_point.relative_residual_l2
+    ):
+        return _system_result(
+            system, method, field, SolverStatus.CONVERGED, 0, history, omega
+        )
 
     completed_iterations = 0
     status = SolverStatus.MAX_ITER
@@ -393,33 +486,12 @@ def _solve(
         finite_update = True
         with np.errstate(over="ignore", invalid="ignore"):
             if jacobi:
-                candidate = (
-                    weight_x * previous[1:-1, :-2]
-                    + weight_x * previous[1:-1, 2:]
-                    + weight_y * previous[:-2, 1:-1]
-                    + weight_y * previous[2:, 1:-1]
-                )
+                candidate = system.jacobi_target(previous)
                 finite_update = bool(np.all(np.isfinite(candidate)))
                 if finite_update:
                     field[1:-1, 1:-1] = candidate
             else:
-                for iy in range(1, problem.ny - 1):
-                    for ix in range(1, problem.nx - 1):
-                        gs_value = (
-                            weight_x * field[iy, ix - 1]
-                            + weight_x * field[iy, ix + 1]
-                            + weight_y * field[iy - 1, ix]
-                            + weight_y * field[iy + 1, ix]
-                        )
-                        candidate = field[iy, ix] + omega * (
-                            gs_value - field[iy, ix]
-                        )
-                        if not np.isfinite(candidate):
-                            finite_update = False
-                            break
-                        field[iy, ix] = candidate
-                    if not finite_update:
-                        break
+                finite_update = system.relax_in_place(field, omega)
 
         if not finite_update:
             field = previous
@@ -427,41 +499,20 @@ def _solve(
             break
 
         completed_iterations = iteration
-        with np.errstate(over="ignore", invalid="ignore"):
-            delta = float(np.max(np.abs(field - previous)))
-            norm = float(np.max(np.abs(field)))
-            relative_delta = delta / max(norm, np.finfo(np.float64).eps)
-        residual = residual_max(problem, field)
-        relative_residual_l2 = residual_l2(problem, field) / initial_residual_l2
-        history.append(
-            IterationPoint(
-                iteration, residual, relative_residual_l2, delta, relative_delta
-            )
+        point = _iteration_point_from_fields(
+            system, field, previous, initial_residual_l2, iteration
         )
-        if not np.all(np.isfinite((delta, relative_delta, residual))):
+        history.append(point)
+        if not _finite_point(point):
             status = SolverStatus.NONFINITE
             break
-        if _converged(stopping, residual, relative_residual_l2):
+        if _converged(stopping, point.residual, point.relative_residual_l2):
             status = SolverStatus.CONVERGED
             break
 
-    return _result(
-        problem, method, field, status, completed_iterations, history, omega
+    return _system_result(
+        system, method, field, status, completed_iterations, history, omega
     )
-
-
-def _prepare_initial(problem: HeatProblem, initial: FloatArray | None) -> FloatArray:
-    boundary = apply_boundary_conditions(problem)
-    if initial is None:
-        return initial_field(problem)
-    field = np.array(initial, dtype=np.float64, copy=True)
-    if field.shape != (problem.ny, problem.nx):
-        raise ValueError(f"initial field must have shape {(problem.ny, problem.nx)}")
-    if not np.all(np.isfinite(field)):
-        raise ValueError("initial field must contain only finite values")
-    field[0, :], field[-1, :] = boundary[0, :], boundary[-1, :]
-    field[:, 0], field[:, -1] = boundary[:, 0], boundary[:, -1]
-    return field
 
 
 def _converged(
@@ -475,8 +526,61 @@ def _converged(
     return value < criteria.tolerance
 
 
-def _iteration_point(
-    problem: HeatProblem,
+def _initial_diagnostics(
+    system: DiscreteHeatSystem,
+    field: FloatArray,
+) -> tuple[FloatArray, float, list[IterationPoint]]:
+    residual_vector = system.residual(field)
+    residual, residual_l2_value = _residual_metrics(residual_vector)
+    if residual_l2_value == 0.0:
+        relative = 0.0
+    elif np.isfinite(residual_l2_value):
+        relative = 1.0
+    else:
+        relative = float("inf")
+    return (
+        residual_vector,
+        residual_l2_value,
+        [IterationPoint(0, residual, relative, None, None)],
+    )
+
+
+def _residual_metrics(residual_vector: FloatArray) -> tuple[float, float]:
+    with np.errstate(over="ignore", invalid="ignore"):
+        residual = float(np.max(np.abs(residual_vector)))
+    if residual == 0.0:
+        return 0.0, 0.0
+    if not np.isfinite(residual):
+        return residual, float("inf")
+    with np.errstate(over="ignore", invalid="ignore"):
+        residual_l2_value = float(
+            residual * np.linalg.norm(residual_vector / residual)
+        )
+    return residual, residual_l2_value
+
+
+def _true_iteration_point(
+    system: DiscreteHeatSystem,
+    field: FloatArray,
+    initial_residual_l2: float,
+    iteration: int,
+    delta: float,
+    relative_delta: float,
+) -> IterationPoint:
+    residual, residual_l2_value = _residual_metrics(system.residual(field))
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        relative_residual_l2 = residual_l2_value / initial_residual_l2
+    return IterationPoint(
+        iteration,
+        residual,
+        relative_residual_l2,
+        delta,
+        relative_delta,
+    )
+
+
+def _iteration_point_from_fields(
+    system: DiscreteHeatSystem,
     field: FloatArray,
     previous: FloatArray,
     initial_residual_l2: float,
@@ -486,13 +590,19 @@ def _iteration_point(
         delta = float(np.max(np.abs(field - previous)))
         norm = float(np.max(np.abs(field)))
         relative_delta = delta / max(norm, np.finfo(np.float64).eps)
-        relative_residual_l2 = residual_l2(problem, field) / initial_residual_l2
-    return IterationPoint(
+    return _true_iteration_point(
+        system,
+        field,
+        initial_residual_l2,
         iteration,
-        residual_max(problem, field),
-        relative_residual_l2,
         delta,
         relative_delta,
+    )
+
+
+def _finite_initial(point: IterationPoint) -> bool:
+    return bool(
+        np.all(np.isfinite((point.residual, point.relative_residual_l2)))
     )
 
 
@@ -511,8 +621,8 @@ def _finite_point(point: IterationPoint) -> bool:
     )
 
 
-def _result(
-    problem: HeatProblem,
+def _system_result(
+    system: DiscreteHeatSystem,
     method: str,
     field: FloatArray,
     status: SolverStatus,
@@ -520,13 +630,12 @@ def _result(
     history: list[IterationPoint],
     omega: float,
 ) -> SolverResult:
-    final_residual = residual_max(problem, field)
     return SolverResult(
         method=method,
         field=field,
         status=status,
         iterations=iterations,
-        final_residual=final_residual,
+        final_residual=system.residual_max(field),
         history=tuple(history),
         omega=omega if method == "sor" else None,
     )

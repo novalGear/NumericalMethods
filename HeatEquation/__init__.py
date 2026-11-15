@@ -5,12 +5,15 @@ from .convergence import (
     run_smooth_harmonic_verification,
 )
 from .experiments import (
+    CGPCGCase,
+    CGPCGStudy,
     MethodComparison,
     SolverScalingPoint,
     SolverScalingStudy,
     SorScan,
     TimedSolverRun,
     compare_methods,
+    run_cg_pcg_study,
     run_solver_scaling,
     scan_sor,
 )
@@ -27,11 +30,14 @@ from .solvers import (
     solve_cg,
     solve_gauss_seidel,
     solve_jacobi,
+    solve_pcg,
     solve_sor,
 )
 
 __all__ = [
     "BoundaryConditions",
+    "CGPCGCase",
+    "CGPCGStudy",
     "GridConvergenceStudy",
     "HeatProblem",
     "MethodComparison",
@@ -46,6 +52,7 @@ __all__ = [
     "compare_methods",
     "restrict_to_coarse",
     "run_grid_convergence",
+    "run_cg_pcg_study",
     "run_smooth_harmonic_verification",
     "run_solver_scaling",
     "scan_sor",
@@ -53,5 +60,6 @@ __all__ = [
     "solve_cg",
     "solve_gauss_seidel",
     "solve_jacobi",
+    "solve_pcg",
     "solve_sor",
 ]

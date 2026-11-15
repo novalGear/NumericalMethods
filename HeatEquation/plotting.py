@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .convergence import GridConvergenceStudy
-from .experiments import MethodComparison, SolverScalingStudy, SorScan
+from .experiments import CGPCGCase, CGPCGStudy, MethodComparison, SolverScalingStudy, SorScan
 from .model import SolverResult, SolverStatus
 
 
@@ -16,6 +16,7 @@ def save_experiment_plots(
     grid_convergence: GridConvergenceStudy | None = None,
     smooth_verification: GridConvergenceStudy | None = None,
     solver_scaling: SolverScalingStudy | None = None,
+    cg_pcg_study: CGPCGStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -140,6 +141,8 @@ def save_experiment_plots(
         paths.extend(_save_smooth_plots(smooth_verification, directory))
     if solver_scaling is not None:
         paths.extend(_save_scaling_plots(solver_scaling, directory))
+    if cg_pcg_study is not None:
+        paths.extend(_save_cg_pcg_plots(cg_pcg_study, directory))
     return tuple(paths)
 
 
@@ -380,6 +383,204 @@ def _save_scaling_plots(
         axis.legend()
         output.append(_save(figure, directory / filename))
     return tuple(output)
+
+
+def _save_cg_pcg_plots(study: CGPCGStudy, directory: Path) -> tuple[Path, ...]:
+    paths: list[Path] = []
+    for nx, ny in study.grids:
+        figure, axis = plt.subplots(figsize=(8, 5))
+        for case in (case for case in study.cases if case.grid == (nx, ny)):
+            for run in (case.cg, case.pcg):
+                result = run.result
+                pairs = [
+                    (point.iteration, point.relative_residual_l2)
+                    for point in result.history
+                    if np.isfinite(point.relative_residual_l2)
+                    and point.relative_residual_l2 > 0.0
+                ]
+                if pairs:
+                    axis.semilogy(
+                        [pair[0] for pair in pairs],
+                        [pair[1] for pair in pairs],
+                        label=(
+                            f"{result.method}, gamma={case.gamma:g}, "
+                            f"{result.status.value}"
+                        ),
+                    )
+        axis.set(
+            title=f"CG vs PCG true residuals ({nx} x {ny})",
+            xlabel="Iteration",
+            ylabel=r"True $||r_k||_2 / ||r_0||_2$",
+        )
+        axis.grid(True, which="both", alpha=0.3)
+        axis.legend(fontsize=8)
+        paths.append(
+            _save(
+                figure,
+                directory / f"heat_cg_pcg_residuals_nx{nx}_ny{ny}.png",
+            )
+        )
+
+    for attribute, filename, ylabel in (
+        ("iterations", "heat_cg_pcg_iterations.png", "Iterations"),
+        ("elapsed_seconds", "heat_cg_pcg_runtime.png", "Runtime (seconds)"),
+    ):
+        figure, axis = plt.subplots(figsize=(7.5, 4.8))
+        for grid in study.grids:
+            for method in ("cg", "pcg"):
+                runs = [
+                    (case, case.cg if method == "cg" else case.pcg)
+                    for case in study.cases
+                    if case.grid == grid
+                ]
+                converged = [item for item in runs if item[1].result.converged]
+                failed = [item for item in runs if not item[1].result.converged]
+                label = f"{method}, {grid[0]}x{grid[1]}"
+                if converged:
+                    axis.plot(
+                        [case.gamma for case, _run in converged],
+                        [
+                            getattr(
+                                run.result if attribute == "iterations" else run,
+                                attribute,
+                            )
+                            for _case, run in converged
+                        ],
+                        marker="o",
+                        label=label,
+                    )
+                if failed:
+                    axis.scatter(
+                        [case.gamma for case, _run in failed],
+                        [
+                            getattr(
+                                run.result if attribute == "iterations" else run,
+                                attribute,
+                            )
+                            for _case, run in failed
+                        ],
+                        marker="x",
+                        label=f"{label}, failed",
+                    )
+        axis.set_xscale("log")
+        axis.set(
+            title=f"CG vs PCG {ylabel.lower()} by conductivity contrast",
+            xlabel="gamma",
+            ylabel=ylabel,
+        )
+        axis.grid(True, which="both", alpha=0.3)
+        axis.legend(fontsize=8)
+        paths.append(_save(figure, directory / filename))
+
+    representative = max(
+        study.grids, key=lambda grid: (grid[0] - 2) * (grid[1] - 2)
+    )
+    cases = [case for case in study.cases if case.grid == representative]
+    if len(cases) == 1:
+        paths.append(_save_cg_pcg_single_maps(cases[0], directory))
+    else:
+        baseline = next(
+            (case for case in cases if case.gamma == 1.0),
+            min(cases, key=lambda case: case.gamma),
+        )
+        contrast = max(cases, key=lambda case: case.gamma)
+        paths.append(_save_cg_pcg_maps(baseline, contrast, directory))
+    return tuple(paths)
+
+
+def _case_display_field(case: CGPCGCase) -> tuple[np.ndarray, str]:
+    if case.pcg.result.converged:
+        return case.pcg.result.field, "pcg"
+    if case.cg.result.converged:
+        return case.cg.result.field, "cg"
+    return case.pcg.result.field, f"pcg ({case.pcg.result.status.value})"
+
+
+def _save_cg_pcg_maps(
+    baseline: CGPCGCase, contrast: CGPCGCase, directory: Path
+) -> Path:
+    baseline_field, baseline_method = _case_display_field(baseline)
+    contrast_field, contrast_method = _case_display_field(contrast)
+    vmin = min(float(baseline_field.min()), float(contrast_field.min()))
+    vmax = max(float(baseline_field.max()), float(contrast_field.max()))
+    extent = (0.0, baseline.problem.lx, 0.0, baseline.problem.ly)
+    figure, axes = plt.subplots(2, 3, figsize=(13, 7.5))
+    for axis, field, case, method in (
+        (axes[0, 0], baseline_field, baseline, baseline_method),
+        (axes[0, 1], contrast_field, contrast, contrast_method),
+    ):
+        image = axis.imshow(
+            field,
+            origin="lower",
+            extent=extent,
+            aspect="auto",
+            cmap="inferno",
+            vmin=vmin,
+            vmax=vmax,
+        )
+        axis.set(title=f"T, gamma={case.gamma:g}, {method}", xlabel="x", ylabel="y")
+    figure.colorbar(image, ax=axes[0, 0], label="Temperature")
+    figure.colorbar(image, ax=axes[0, 1], label="Temperature")
+    axes[0, 2].axis("off")
+    for axis, case in ((axes[1, 0], baseline), (axes[1, 1], contrast)):
+        material = axis.imshow(
+            case.problem.conductivity_values,
+            origin="lower",
+            extent=extent,
+            aspect="auto",
+            cmap="viridis",
+        )
+        figure.colorbar(material, ax=axis, label="Conductivity")
+        axis.set(title=f"Material, gamma={case.gamma:g}", xlabel="x", ylabel="y")
+    difference = contrast_field - baseline_field
+    bound = float(np.max(np.abs(difference)))
+    if bound == 0.0:
+        bound = 1.0
+    difference_image = axes[1, 2].imshow(
+        difference,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="coolwarm",
+        vmin=-bound,
+        vmax=bound,
+    )
+    figure.colorbar(difference_image, ax=axes[1, 2], label="Temperature difference")
+    axes[1, 2].set(
+        title=f"T(gamma={contrast.gamma:g}) - T(gamma={baseline.gamma:g})",
+        xlabel="x",
+        ylabel="y",
+    )
+    nx, ny = baseline.grid
+    return _save(figure, directory / f"heat_cg_pcg_maps_nx{nx}_ny{ny}.png")
+
+
+def _save_cg_pcg_single_maps(case: CGPCGCase, directory: Path) -> Path:
+    field, method = _case_display_field(case)
+    extent = (0.0, case.problem.lx, 0.0, case.problem.ly)
+    figure, axes = plt.subplots(1, 2, figsize=(10, 4.5))
+    temperature = axes[0].imshow(
+        field,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="inferno",
+    )
+    figure.colorbar(temperature, ax=axes[0], label="Temperature")
+    axes[0].set(
+        title=f"T, gamma={case.gamma:g}, {method}", xlabel="x", ylabel="y"
+    )
+    material = axes[1].imshow(
+        case.problem.conductivity_values,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="viridis",
+    )
+    figure.colorbar(material, ax=axes[1], label="Conductivity")
+    axes[1].set(title=f"Material, gamma={case.gamma:g}", xlabel="x", ylabel="y")
+    nx, ny = case.grid
+    return _save(figure, directory / f"heat_cg_pcg_maps_nx{nx}_ny{ny}.png")
 
 
 def _save(figure: plt.Figure, path: Path) -> Path:

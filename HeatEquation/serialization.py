@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .convergence import GridConvergenceStudy
-from .experiments import MethodComparison, SolverScalingStudy, SorScan
+from .experiments import CGPCGStudy, MethodComparison, SolverScalingStudy, SorScan
 
 
 def write_experiment(
@@ -17,6 +17,7 @@ def write_experiment(
     grid_convergence: GridConvergenceStudy | None = None,
     smooth_verification: GridConvergenceStudy | None = None,
     solver_scaling: SolverScalingStudy | None = None,
+    cg_pcg_study: CGPCGStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -171,8 +172,67 @@ def write_experiment(
         }
         paths.append(path)
 
+    if cg_pcg_study is not None:
+        metrics_path = directory / "heat_cg_pcg_metrics.csv"
+        history_path = directory / "heat_cg_pcg_histories.csv"
+        fields_path = directory / "heat_cg_pcg_fields.npz"
+        metric_records = _cg_pcg_metric_records(cg_pcg_study)
+        _write_csv(
+            metrics_path,
+            (
+                "nx",
+                "ny",
+                "unknowns",
+                "gamma",
+                "nominal_interface_x",
+                "effective_transition_face_x",
+                "method",
+                "status",
+                "iterations",
+                "elapsed_seconds",
+                "final_absolute_max_residual",
+                "final_relative_residual_l2",
+                "max_field_difference",
+                "condition_number",
+                "preconditioned_condition_number",
+            ),
+            metric_records,
+        )
+        _write_csv(
+            history_path,
+            (
+                "nx",
+                "ny",
+                "gamma",
+                "method",
+                "status",
+                "iteration",
+                "true_relative_residual_l2",
+                "absolute_max_residual",
+            ),
+            _cg_pcg_history_records(cg_pcg_study),
+        )
+        archive: dict[str, np.ndarray] = {}
+        for index, case in enumerate(cg_pcg_study.cases):
+            prefix = f"case{index:04d}"
+            archive[f"{prefix}_nx"] = np.array(case.grid[0], dtype=np.int64)
+            archive[f"{prefix}_ny"] = np.array(case.grid[1], dtype=np.int64)
+            archive[f"{prefix}_gamma"] = np.array(case.gamma, dtype=np.float64)
+            archive[f"{prefix}_x"] = case.problem.x
+            archive[f"{prefix}_y"] = case.problem.y
+            archive[f"{prefix}_conductivity"] = case.problem.conductivity_values
+            archive[f"{prefix}_initial"] = case.initial
+            archive[f"{prefix}_cg"] = case.cg.result.field
+            archive[f"{prefix}_pcg"] = case.pcg.result.field
+        np.savez(fields_path, **archive)
+        summary["cg_pcg_study"] = _cg_pcg_summary(
+            cg_pcg_study, metric_records
+        )
+        paths.extend((metrics_path, history_path, fields_path))
+
     summary_path.write_text(
-        json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
     )
     return tuple(paths)
 
@@ -238,6 +298,104 @@ def _scaling_records(study: SolverScalingStudy) -> list[dict[str, Any]]:
         }
         for point in study.points
     ]
+
+
+def _cg_pcg_metric_records(study: CGPCGStudy) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for case in study.cases:
+        for run in (case.cg, case.pcg):
+            result = run.result
+            records.append(
+                {
+                    "nx": case.grid[0],
+                    "ny": case.grid[1],
+                    "unknowns": (case.grid[0] - 2) * (case.grid[1] - 2),
+                    "gamma": case.gamma,
+                    "nominal_interface_x": study.interface_x,
+                    "effective_transition_face_x": case.effective_interface_x,
+                    "method": result.method,
+                    "status": result.status.value,
+                    "iterations": result.iterations,
+                    "elapsed_seconds": run.elapsed_seconds,
+                    "final_absolute_max_residual": result.final_residual,
+                    "final_relative_residual_l2": (
+                        result.history[-1].relative_residual_l2
+                    ),
+                    "max_field_difference": case.max_field_difference,
+                    "condition_number": case.condition_number,
+                    "preconditioned_condition_number": (
+                        case.preconditioned_condition_number
+                    ),
+                }
+            )
+    return records
+
+
+def _cg_pcg_history_records(study: CGPCGStudy) -> list[dict[str, Any]]:
+    return [
+        {
+            "nx": case.grid[0],
+            "ny": case.grid[1],
+            "gamma": case.gamma,
+            "method": run.result.method,
+            "status": run.result.status.value,
+            "iteration": point.iteration,
+            "true_relative_residual_l2": point.relative_residual_l2,
+            "absolute_max_residual": point.residual,
+        }
+        for case in study.cases
+        for run in (case.cg, case.pcg)
+        for point in run.result.history
+    ]
+
+
+def _cg_pcg_summary(
+    study: CGPCGStudy, metric_records: list[dict[str, Any]]
+) -> dict[str, Any]:
+    boundaries = study.boundaries
+    return {
+        "scenario": study.scenario,
+        "geometry": {"lx": study.lx, "ly": study.ly},
+        "boundaries": {
+            "left": boundaries.left,
+            "right": boundaries.right,
+            "bottom": boundaries.bottom,
+            "top": boundaries.top,
+        },
+        "interface": {
+            "orientation": "vertical",
+            "nominal_x": study.interface_x,
+            "effective_faces_by_grid": [
+                {"nx": nx, "ny": ny, "x": next(
+                    case.effective_interface_x
+                    for case in study.cases
+                    if case.grid == (nx, ny)
+                )}
+                for nx, ny in study.grids
+            ],
+        },
+        "materials": {"left_conductivity": 1.0, "right_conductivity": "gamma"},
+        "gammas": list(study.gammas),
+        "grids": [{"nx": nx, "ny": ny} for nx, ny in study.grids],
+        "stopping_criteria": {
+            "tolerance": study.criteria.tolerance,
+            "max_iterations": study.criteria.max_iterations,
+            "rule": study.criteria.rule.value,
+        },
+        "timing_policy": study.timing_policy,
+        "condition_estimate_max_unknowns": study.condition_max_unknowns,
+        "runs": metric_records,
+    }
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (float, np.floating)) and not np.isfinite(value):
+        return None
+    return value
 
 
 def _write_csv(path: Path, fields: tuple[str, ...], rows: Any) -> None:

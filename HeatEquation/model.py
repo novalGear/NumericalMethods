@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TypeAlias
 
@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 
 FloatArray: TypeAlias = NDArray[np.float64]
 BoundaryValue: TypeAlias = float | Callable[[float], float]
+Conductivity: TypeAlias = float | Callable[[float, float], float]
 
 
 def readonly_array(values: object, *, ndim: int | None = None) -> FloatArray:
@@ -65,6 +66,8 @@ class HeatProblem:
     nx: int
     ny: int
     boundaries: BoundaryConditions
+    conductivity: Conductivity = 1.0
+    _conductivity_values: FloatArray = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.lx) or self.lx <= 0:
@@ -79,6 +82,33 @@ class HeatProblem:
                 raise ValueError(f"{name} must be at least 3")
         if not isinstance(self.boundaries, BoundaryConditions):
             raise TypeError("boundaries must be BoundaryConditions")
+        if callable(self.conductivity):
+            sampled = np.empty((self.ny, self.nx), dtype=np.float64)
+            x_coordinates = np.linspace(0.0, self.lx, self.nx)
+            y_coordinates = np.linspace(0.0, self.ly, self.ny)
+            try:
+                for iy, y in enumerate(y_coordinates):
+                    for ix, x in enumerate(x_coordinates):
+                        sampled[iy, ix] = self.conductivity(float(x), float(y))
+            except Exception as error:
+                raise ValueError("conductivity could not be evaluated") from error
+        else:
+            if isinstance(self.conductivity, (bool, str, bytes)) or not np.isscalar(
+                self.conductivity
+            ):
+                raise ValueError("conductivity must be a finite positive scalar")
+            try:
+                value = float(self.conductivity)
+                finite_conductivity = bool(np.isfinite(value))
+            except (TypeError, ValueError) as error:
+                raise ValueError("conductivity must be finite and positive") from error
+            if not finite_conductivity or value <= 0:
+                raise ValueError("conductivity must be finite and positive")
+            object.__setattr__(self, "conductivity", value)
+            sampled = np.full((self.ny, self.nx), value, dtype=np.float64)
+        if not np.all(np.isfinite(sampled)) or np.any(sampled <= 0.0):
+            raise ValueError("conductivity must produce finite positive values")
+        object.__setattr__(self, "_conductivity_values", readonly_array(sampled, ndim=2))
         with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
             ax = np.float64(1.0) / np.float64(self.hx) / np.float64(self.hx)
             ay = np.float64(1.0) / np.float64(self.hy) / np.float64(self.hy)
@@ -93,6 +123,11 @@ class HeatProblem:
     @property
     def hy(self) -> float:
         return self.ly / (self.ny - 1)
+
+    @property
+    def conductivity_values(self) -> FloatArray:
+        """Return conductivity sampled at grid nodes as a read-only array."""
+        return readonly_array(self._conductivity_values, ndim=2)
 
     @property
     def x(self) -> FloatArray:
