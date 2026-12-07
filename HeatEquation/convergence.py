@@ -153,6 +153,7 @@ def _run_grid_convergence(
             nx,
             ny,
             base_problem.boundaries,
+            base_problem.conductivity,
         )
         result = solve(problem, stopping)
         if result.status is not SolverStatus.CONVERGED:
