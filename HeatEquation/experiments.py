@@ -174,6 +174,37 @@ class MultigridStudy:
         object.__setattr__(self, "initial", readonly_array(self.initial, ndim=2))
 
 
+@dataclass(frozen=True, slots=True)
+class RepeatedSolverRun:
+    result: SolverResult
+    durations: tuple[float, ...]
+    median_elapsed_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class SolverAgreement:
+    first: str
+    second: str
+    max_difference: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class AllSolverComparisonStudy:
+    problem: HeatProblem
+    criteria: StoppingCriteria
+    initial: np.ndarray
+    sor_omega: float
+    pre_sweeps: int
+    post_sweeps: int
+    repetitions: int
+    runs: tuple[RepeatedSolverRun, ...]
+    pairwise_differences: tuple[SolverAgreement, ...]
+    timing_policy: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "initial", readonly_array(self.initial, ndim=2))
+
+
 def compare_methods(
     problem: HeatProblem,
     criteria: StoppingCriteria | None = None,
@@ -367,6 +398,121 @@ def run_cg_pcg_study(
         ),
         condition_max_unknowns=CG_PCG_CONDITION_MAX_UNKNOWNS,
         cases=tuple(cases),
+    )
+
+
+def run_all_solver_comparison(
+    problem: HeatProblem | None = None,
+    criteria: StoppingCriteria | None = None,
+    *,
+    sor_omega: float = 1.7,
+    pre_sweeps: int = 2,
+    post_sweeps: int = 2,
+    repetitions: int = 3,
+) -> AllSolverComparisonStudy:
+    """Compare every heat solver on one shared constant-coefficient problem."""
+    if problem is None:
+        problem = HeatProblem(
+            2.0,
+            1.0,
+            65,
+            65,
+            BoundaryConditions(0.0, 100.0, 20.0, 60.0),
+        )
+    if not isinstance(problem, HeatProblem):
+        raise TypeError("problem must be HeatProblem")
+    stopping = (
+        StoppingCriteria(1e-8, 100_000, StoppingRule.RELATIVE_L2)
+        if criteria is None
+        else criteria
+    )
+    if not isinstance(stopping, StoppingCriteria):
+        raise TypeError("criteria must be StoppingCriteria")
+    if stopping.rule is not StoppingRule.RELATIVE_L2:
+        raise ValueError("all-solver comparison requires relative-L2 stopping")
+    if isinstance(repetitions, bool) or not isinstance(repetitions, int):
+        raise TypeError("repetitions must be an integer")
+    if repetitions < 1:
+        raise ValueError("repetitions must be positive")
+    if not np.isfinite(sor_omega) or not 0.0 < sor_omega < 2.0:
+        raise ValueError("sor_omega must be finite and satisfy 0 < sor_omega < 2")
+
+    cycle = MultigridCycle(
+        problem, pre_sweeps=pre_sweeps, post_sweeps=post_sweeps
+    )
+    initial = cycle.finest_system.prepare_field()
+    initial.setflags(write=False)
+    operations: tuple[tuple[str, Callable[[], SolverResult]], ...] = (
+        ("jacobi", lambda: solve_jacobi(problem, stopping, initial)),
+        (
+            "gauss_seidel",
+            lambda: solve_gauss_seidel(problem, stopping, initial),
+        ),
+        ("sor", lambda: solve_sor(problem, sor_omega, stopping, initial)),
+        ("cg", lambda: solve_cg(problem, stopping, initial)),
+        ("pcg", lambda: solve_pcg(problem, stopping, initial)),
+        ("bicgstab", lambda: solve_bicgstab(problem, stopping, initial)),
+        (
+            "multigrid",
+            lambda: solve_multigrid(
+                problem,
+                stopping,
+                initial,
+                pre_sweeps=pre_sweeps,
+                post_sweeps=post_sweeps,
+            ),
+        ),
+    )
+    samples: dict[str, list[TimedSolverRun]] = {
+        method: [] for method, _ in operations
+    }
+    for repetition in range(repetitions):
+        offset = repetition * len(operations) // repetitions
+        scheduled = operations[offset:] + operations[:offset]
+        for method, operation in scheduled:
+            samples[method].append(_timed(operation))
+
+    runs = tuple(
+        RepeatedSolverRun(
+            result=samples[method][0].result,
+            durations=tuple(sample.elapsed_seconds for sample in samples[method]),
+            median_elapsed_seconds=float(
+                np.median([sample.elapsed_seconds for sample in samples[method]])
+            ),
+        )
+        for method, _ in operations
+    )
+    differences = tuple(
+        SolverAgreement(
+            first.result.method,
+            second.result.method,
+            (
+                float(np.max(np.abs(first.result.field - second.result.field)))
+                if first.result.converged and second.result.converged
+                else None
+            ),
+        )
+        for index, first in enumerate(runs)
+        for second in runs[index + 1 :]
+    )
+    return AllSolverComparisonStudy(
+        problem=problem,
+        criteria=stopping,
+        initial=initial,
+        sor_omega=float(sor_omega),
+        pre_sweeps=pre_sweeps,
+        post_sweeps=post_sweeps,
+        repetitions=repetitions,
+        runs=runs,
+        pairwise_differences=differences,
+        timing_policy=(
+            f"Rotating-order round-robin median of {repetitions} independent "
+            "solves; solver and multigrid hierarchy setup included, plotting "
+            "and serialization excluded. Algorithmic iteration counts are "
+            "method-specific. Starting positions are spread across the solver "
+            "list; complete positional balance requires repetitions in a "
+            "multiple of seven."
+        ),
     )
 
 

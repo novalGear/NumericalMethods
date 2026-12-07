@@ -7,6 +7,7 @@ from matplotlib.colors import SymLogNorm
 
 from .convergence import GridConvergenceStudy
 from .experiments import (
+    AllSolverComparisonStudy,
     CGPCGCase,
     CGPCGStudy,
     MethodComparison,
@@ -26,6 +27,7 @@ def save_experiment_plots(
     solver_scaling: SolverScalingStudy | None = None,
     cg_pcg_study: CGPCGStudy | None = None,
     multigrid_study: MultigridStudy | None = None,
+    all_solver_comparison: AllSolverComparisonStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -154,6 +156,10 @@ def save_experiment_plots(
         paths.extend(_save_cg_pcg_plots(cg_pcg_study, directory))
     if multigrid_study is not None:
         paths.extend(_save_multigrid_plots(multigrid_study, directory))
+    if all_solver_comparison is not None:
+        paths.extend(
+            _save_all_solver_comparison_plots(all_solver_comparison, directory)
+        )
     return tuple(paths)
 
 
@@ -790,6 +796,87 @@ def _save_multigrid_temperatures(
         )
     axes[2].set_aspect("equal", adjustable="box")
     return _save(figure, directory / "heat_multigrid_temperatures.png")
+
+
+def _save_all_solver_comparison_plots(
+    study: AllSolverComparisonStudy, directory: Path
+) -> tuple[Path, ...]:
+    figure, axis = plt.subplots(figsize=(8, 5))
+    for run in study.runs:
+        result = run.result
+        points = [
+            point
+            for point in result.history
+            if np.isfinite(point.relative_residual_l2)
+            and point.relative_residual_l2 > 0.0
+        ]
+        if points:
+            axis.semilogy(
+                [point.iteration for point in points],
+                [point.relative_residual_l2 for point in points],
+                linestyle="-" if result.converged else "--",
+                label=f"{result.method} ({result.status.value})",
+            )
+        else:
+            axis.plot(
+                [],
+                [],
+                linestyle="-" if result.converged else "--",
+                label=f"{result.method} ({result.status.value}; no finite history)",
+            )
+    axis.set(
+        title="All-solver true relative-L2 histories",
+        xlabel="Method-specific algorithmic iteration",
+        ylabel=r"True $||r_k||_2 / ||r_0||_2$",
+    )
+    axis.grid(True, which="both", alpha=0.3)
+    axis.legend(fontsize=8)
+    history_path = _save(
+        figure, directory / "heat_all_solver_residual_histories.png"
+    )
+
+    methods = [run.result.method for run in study.runs]
+    positions = np.arange(len(study.runs))
+    colors = [f"C{index % 10}" for index in range(len(study.runs))]
+    figure, axes = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
+    for axis, values, xlabel in (
+        (
+            axes[0],
+            [run.median_elapsed_seconds for run in study.runs],
+            "Median elapsed runtime (seconds)",
+        ),
+        (
+            axes[1],
+            [run.result.iterations for run in study.runs],
+            "Method-specific algorithmic iterations",
+        ),
+    ):
+        bars = axis.barh(positions, values, color=colors, alpha=0.8)
+        for bar, run in zip(bars, study.runs):
+            if not run.result.converged:
+                bar.set_hatch("//")
+                bar.set_edgecolor("black")
+            axis.annotate(
+                run.result.status.value,
+                (bar.get_width(), bar.get_y() + bar.get_height() / 2),
+                xytext=(4, 0),
+                textcoords="offset points",
+                va="center",
+                fontsize=8,
+            )
+        axis.set_xlabel(xlabel)
+        axis.grid(True, axis="x", alpha=0.3)
+        axis.margins(x=0.18)
+    axes[0].set_yticks(positions, methods)
+    axes[0].invert_yaxis()
+    figure.suptitle(
+        "Median runtime and method-specific iteration counts\n"
+        "Hatched nonconverged bars are stopped runs, not time-to-solution"
+    )
+    performance_path = _save(
+        figure, directory / "heat_all_solver_runtime_iterations.png"
+    )
+    return history_path, performance_path
 
 
 def _save(figure: plt.Figure, path: Path) -> Path:

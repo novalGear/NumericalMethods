@@ -5,18 +5,22 @@ from .convergence import (
     run_smooth_harmonic_verification,
 )
 from .experiments import (
+    AllSolverComparisonStudy,
     CGPCGCase,
     CGPCGStudy,
     MethodComparison,
     MultigridMethodRun,
     MultigridStudy,
     MultigridTracePoint,
+    RepeatedSolverRun,
     ResidualSnapshot,
+    SolverAgreement,
     SolverScalingPoint,
     SolverScalingStudy,
     SorScan,
     TimedSolverRun,
     compare_methods,
+    run_all_solver_comparison,
     run_cg_pcg_study,
     run_multigrid_study,
     run_solver_scaling,
@@ -41,6 +45,7 @@ from .solvers import (
 )
 
 __all__ = [
+    "AllSolverComparisonStudy",
     "BoundaryConditions",
     "CGPCGCase",
     "CGPCGStudy",
@@ -50,7 +55,9 @@ __all__ = [
     "MultigridMethodRun",
     "MultigridStudy",
     "MultigridTracePoint",
+    "RepeatedSolverRun",
     "ResidualSnapshot",
+    "SolverAgreement",
     "SolverResult",
     "SolverScalingPoint",
     "SolverScalingStudy",
@@ -61,6 +68,7 @@ __all__ = [
     "TimedSolverRun",
     "compare_methods",
     "restrict_to_coarse",
+    "run_all_solver_comparison",
     "run_grid_convergence",
     "run_cg_pcg_study",
     "run_multigrid_study",

@@ -8,6 +8,7 @@ import numpy as np
 
 from .convergence import GridConvergenceStudy
 from .experiments import (
+    AllSolverComparisonStudy,
     CGPCGStudy,
     MethodComparison,
     MultigridStudy,
@@ -25,6 +26,7 @@ def write_experiment(
     solver_scaling: SolverScalingStudy | None = None,
     cg_pcg_study: CGPCGStudy | None = None,
     multigrid_study: MultigridStudy | None = None,
+    all_solver_comparison: AllSolverComparisonStudy | None = None,
 ) -> tuple[Path, ...]:
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -293,6 +295,81 @@ def write_experiment(
         paths.extend(
             (metrics_path, history_path, timings_path, snapshots_path)
         )
+
+    if all_solver_comparison is not None:
+        metrics_path = directory / "heat_all_solver_metrics.csv"
+        timings_path = directory / "heat_all_solver_timings.csv"
+        histories_path = directory / "heat_all_solver_histories.csv"
+        fields_path = directory / "heat_all_solver_fields.npz"
+        metric_records = _all_solver_metric_records(all_solver_comparison)
+        _write_csv(
+            metrics_path,
+            (
+                "method",
+                "status",
+                "nx",
+                "ny",
+                "unknowns",
+                "stopping_rule",
+                "tolerance",
+                "max_iterations",
+                "omega",
+                "pre_sweeps",
+                "post_sweeps",
+                "iterations",
+                "final_absolute_max_residual",
+                "final_relative_residual_l2",
+                "median_elapsed_seconds",
+                "timing_repetitions",
+            ),
+            metric_records,
+        )
+        _write_csv(
+            timings_path,
+            (
+                "method",
+                "status",
+                "nx",
+                "ny",
+                "unknowns",
+                "repetition",
+                "elapsed_seconds",
+            ),
+            _all_solver_timing_records(all_solver_comparison),
+        )
+        _write_csv(
+            histories_path,
+            (
+                "method",
+                "status",
+                "nx",
+                "ny",
+                "unknowns",
+                "stopping_rule",
+                "tolerance",
+                "max_iterations",
+                "iteration",
+                "absolute_max_residual",
+                "relative_residual_l2",
+                "delta",
+                "relative_delta",
+            ),
+            _all_solver_history_records(all_solver_comparison),
+        )
+        np.savez(
+            fields_path,
+            x=all_solver_comparison.problem.x,
+            y=all_solver_comparison.problem.y,
+            initial=all_solver_comparison.initial,
+            **{
+                run.result.method: run.result.field
+                for run in all_solver_comparison.runs
+            },
+        )
+        summary["all_solver_comparison"] = _all_solver_summary(
+            all_solver_comparison, metric_records
+        )
+        paths.extend((metrics_path, timings_path, histories_path, fields_path))
 
     summary_path.write_text(
         json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n",
@@ -585,6 +662,144 @@ def _multigrid_summary(
         "runs": metric_records,
         "snapshots": snapshot_metadata,
         "array_archive": "heat_multigrid_snapshots.npz",
+    }
+
+
+def _all_solver_parameters(
+    study: AllSolverComparisonStudy, method: str
+) -> dict[str, Any]:
+    return {
+        "omega": study.sor_omega if method == "sor" else None,
+        "pre_sweeps": study.pre_sweeps if method == "multigrid" else None,
+        "post_sweeps": study.post_sweeps if method == "multigrid" else None,
+    }
+
+
+def _all_solver_metric_records(
+    study: AllSolverComparisonStudy,
+) -> list[dict[str, Any]]:
+    problem = study.problem
+    unknowns = (problem.nx - 2) * (problem.ny - 2)
+    records = []
+    for run in study.runs:
+        result = run.result
+        final_relative = (
+            result.history[-1].relative_residual_l2 if result.history else None
+        )
+        records.append(
+            {
+                "method": result.method,
+                "status": result.status.value,
+                "nx": problem.nx,
+                "ny": problem.ny,
+                "unknowns": unknowns,
+                "stopping_rule": study.criteria.rule.value,
+                "tolerance": study.criteria.tolerance,
+                "max_iterations": study.criteria.max_iterations,
+                **_all_solver_parameters(study, result.method),
+                "iterations": result.iterations,
+                "final_absolute_max_residual": result.final_residual,
+                "final_relative_residual_l2": final_relative,
+                "median_elapsed_seconds": run.median_elapsed_seconds,
+                "timing_repetitions": len(run.durations),
+            }
+        )
+    return _json_safe(records)
+
+
+def _all_solver_timing_records(
+    study: AllSolverComparisonStudy,
+) -> list[dict[str, Any]]:
+    problem = study.problem
+    unknowns = (problem.nx - 2) * (problem.ny - 2)
+    records = [
+        {
+            "method": run.result.method,
+            "status": run.result.status.value,
+            "nx": problem.nx,
+            "ny": problem.ny,
+            "unknowns": unknowns,
+            "repetition": repetition,
+            "elapsed_seconds": duration,
+        }
+        for run in study.runs
+        for repetition, duration in enumerate(run.durations, start=1)
+    ]
+    return _json_safe(records)
+
+
+def _all_solver_history_records(
+    study: AllSolverComparisonStudy,
+) -> list[dict[str, Any]]:
+    problem = study.problem
+    unknowns = (problem.nx - 2) * (problem.ny - 2)
+    records = [
+        {
+            "method": run.result.method,
+            "status": run.result.status.value,
+            "nx": problem.nx,
+            "ny": problem.ny,
+            "unknowns": unknowns,
+            "stopping_rule": study.criteria.rule.value,
+            "tolerance": study.criteria.tolerance,
+            "max_iterations": study.criteria.max_iterations,
+            "iteration": point.iteration,
+            "absolute_max_residual": point.residual,
+            "relative_residual_l2": point.relative_residual_l2,
+            "delta": point.delta,
+            "relative_delta": point.relative_delta,
+        }
+        for run in study.runs
+        for point in run.result.history
+    ]
+    return _json_safe(records)
+
+
+def _all_solver_summary(
+    study: AllSolverComparisonStudy,
+    metric_records: list[dict[str, Any]],
+) -> dict[str, Any]:
+    problem = study.problem
+    boundaries = problem.boundaries
+    return {
+        "problem": {
+            "lx": problem.lx,
+            "ly": problem.ly,
+            "nx": problem.nx,
+            "ny": problem.ny,
+            "hx": problem.hx,
+            "hy": problem.hy,
+            "unknowns": (problem.nx - 2) * (problem.ny - 2),
+            "boundaries": {
+                "left": _input_metadata(boundaries.left),
+                "right": _input_metadata(boundaries.right),
+                "bottom": _input_metadata(boundaries.bottom),
+                "top": _input_metadata(boundaries.top),
+            },
+            "conductivity": _input_metadata(problem.conductivity),
+        },
+        "stopping_criteria": {
+            "tolerance": study.criteria.tolerance,
+            "max_iterations": study.criteria.max_iterations,
+            "rule": study.criteria.rule.value,
+        },
+        "parameters": {
+            "sor_omega": study.sor_omega,
+            "multigrid_pre_sweeps": study.pre_sweeps,
+            "multigrid_post_sweeps": study.post_sweeps,
+            "repetitions": study.repetitions,
+        },
+        "timing_policy": study.timing_policy,
+        "runs": metric_records,
+        "pairwise_differences": [
+            {
+                "first": difference.first,
+                "second": difference.second,
+                "max_difference": difference.max_difference,
+            }
+            for difference in study.pairwise_differences
+        ],
+        "array_archive": "heat_all_solver_fields.npz",
     }
 
 

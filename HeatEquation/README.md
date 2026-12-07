@@ -250,6 +250,56 @@ case reached the same residual target and a numerically consistent discrete
 temperature field with substantially less measured work; repeated median runs
 remain the primary experiment output.
 
+## All-Solver Comparison
+
+The all-solver benchmark is opt-in because repeated pure-Python stationary
+solves on its fixed `65 x 65` grid may take minutes:
+
+```bash
+./.venv/bin/python -m HeatEquation.main --all-solvers-comparison \
+  --all-solvers-repetitions 3 --tolerance 1e-8 --omega 1.7 \
+  --mg-pre-sweeps 2 --mg-post-sweeps 2
+```
+
+It compares seven methods: Jacobi, Gauss-Seidel, SOR, CG,
+Jacobi-preconditioned CG (PCG), BiCGSTAB, and geometric multigrid. The study
+uses a constant-conductivity `65 x 65` problem with the CLI geometry and wall
+temperatures. Programmatic callers of `run_all_solver_comparison` may supply a
+different supported nested grid; `65 x 65` is the reproducible CLI profile.
+Every method receives a copy of one common initial field and the
+same relative-L2 residual tolerance and iteration limit. SOR uses `--omega`;
+multigrid uses the requested pre- and post-smoothing sweep counts.
+
+Timing runs use a rotating-start round-robin and report the median of the
+requested independent solves. The CLI executes this benchmark before unrelated
+legacy studies to avoid workload-dependent warm-up. Each timing includes solver
+setup, including multigrid hierarchy setup,
+but excludes plotting and serialization. Iteration counts are not equivalent
+work units: they mean stationary sweeps for Jacobi, Gauss-Seidel, and SOR,
+Krylov iterations for CG, PCG, and BiCGSTAB, and complete V-cycles for
+multigrid. The terminal table retains every solver status; field differences
+are reported only for pairs in which both methods converged.
+
+Starting positions are spread across the seven-method order to reduce drift
+bias. The default three repetitions cannot eliminate positional bias entirely;
+use a repetition count divisible by seven when complete position balancing is
+more important than benchmark duration.
+
+The opt-in run adds `heat_all_solver_metrics.csv`,
+`heat_all_solver_histories.csv`, `heat_all_solver_timings.csv`, and
+`heat_all_solver_fields.npz`, which contains the common initial and final
+temperature fields. It also writes `heat_all_solver_residual_histories.png` and
+`heat_all_solver_runtime_iterations.png`; metadata is included in
+`heat_summary.json`.
+
+Multigrid-preconditioned CG is not yet implemented. The current V-cycle uses
+forward lexicographic Gauss-Seidel smoothing and is therefore nonsymmetric;
+using it directly as a PCG preconditioner would violate PCG's assumptions. A
+valid implementation requires an adjoint smoother pair, typically forward GS
+before coarse correction and backward GS afterward, compatible transfer
+operators, an SPD coarse solve, and verification that the complete
+preconditioner is symmetric positive definite (SPD).
+
 ## Convergence Studies
 
 `run_grid_convergence` studies the user problem on nested sizes
@@ -294,7 +344,7 @@ field and contour images for every ordinary nested-grid level under
 - `multigrid.py`: hierarchy, transfer operators, V-cycle, and work accounting
 - `experiments.py`: timing, legacy comparisons, solver scaling, and opt-in studies
 - `convergence.py`: ordinary nested-grid study and smooth verification
-- `serialization.py`, `plotting.py`: legacy and CG/PCG study result consumers
+- `serialization.py`, `plotting.py`: legacy and opt-in study result consumers
 - `main.py`: CLI composition root
 
 Run tests with `python -m unittest tests.test_heat_equation`.

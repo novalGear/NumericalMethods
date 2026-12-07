@@ -7,7 +7,12 @@ from unittest.mock import patch
 import numpy as np
 
 from HeatEquation.discrete_problem import DiscreteHeatSystem
-from HeatEquation.experiments import compare_methods, run_multigrid_study, scan_sor
+from HeatEquation.experiments import (
+    compare_methods,
+    run_all_solver_comparison,
+    run_multigrid_study,
+    scan_sor,
+)
 from HeatEquation.model import (
     BoundaryConditions,
     HeatProblem,
@@ -299,7 +304,6 @@ class MultigridSolverTests(unittest.TestCase):
             snapshot_steps=(1, 3),
             repetitions=1,
         )
-
         self.assertEqual(len(study.snapshots), 4)
         self.assertEqual(
             {(snapshot.method, snapshot.iteration) for snapshot in study.snapshots},
@@ -344,6 +348,11 @@ class MultigridSolverTests(unittest.TestCase):
             snapshot_steps=(1, 2),
             repetitions=1,
         )
+        all_solver_study = run_all_solver_comparison(
+            small,
+            StoppingCriteria(1e-4, 5_000, StoppingRule.RELATIVE_L2),
+            repetitions=1,
+        )
 
         with tempfile.TemporaryDirectory() as directory:
             paths = (
@@ -352,24 +361,115 @@ class MultigridSolverTests(unittest.TestCase):
                     scan,
                     directory,
                     multigrid_study=study,
+                    all_solver_comparison=all_solver_study,
                 ),
                 *save_experiment_plots(
                     comparison,
                     scan,
                     directory,
                     multigrid_study=study,
+                    all_solver_comparison=all_solver_study,
                 ),
             )
             names = {path.name for path in paths}
             self.assertIn("heat_multigrid_metrics.csv", names)
             self.assertIn("heat_multigrid_snapshots.npz", names)
             self.assertIn("heat_multigrid_residual_snapshots.png", names)
+            self.assertIn("heat_all_solver_metrics.csv", names)
+            self.assertIn("heat_all_solver_fields.npz", names)
+            self.assertIn("heat_all_solver_residual_histories.png", names)
             self.assertTrue(all(Path(path).is_file() for path in paths))
             with (Path(directory) / "heat_multigrid_metrics.csv").open() as stream:
                 rows = tuple(csv.DictReader(stream))
             self.assertEqual(rows[0]["nx"], str(study.problem.nx))
             self.assertEqual(rows[0]["unknowns"], "225")
             self.assertEqual(rows[0]["stopping_rule"], StoppingRule.RELATIVE_L2.value)
+            with (Path(directory) / "heat_all_solver_metrics.csv").open() as stream:
+                all_solver_rows = tuple(csv.DictReader(stream))
+            self.assertEqual(len(all_solver_rows), 7)
+            self.assertEqual(
+                [row["method"] for row in all_solver_rows],
+                [
+                    "jacobi",
+                    "gauss_seidel",
+                    "sor",
+                    "cg",
+                    "pcg",
+                    "bicgstab",
+                    "multigrid",
+                ],
+            )
+
+
+class AllSolverComparisonTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.problem = HeatProblem(
+            2.0,
+            1.0,
+            9,
+            9,
+            BoundaryConditions(0.0, 100.0, 20.0, 60.0),
+        )
+
+    def test_compares_all_methods_with_shared_inputs(self) -> None:
+        study = run_all_solver_comparison(
+            self.problem,
+            StoppingCriteria(1e-6, 10_000, StoppingRule.RELATIVE_L2),
+            repetitions=2,
+        )
+
+        self.assertEqual(
+            [run.result.method for run in study.runs],
+            [
+                "jacobi",
+                "gauss_seidel",
+                "sor",
+                "cg",
+                "pcg",
+                "bicgstab",
+                "multigrid",
+            ],
+        )
+        self.assertFalse(study.initial.flags.writeable)
+        self.assertTrue(all(len(run.durations) == 2 for run in study.runs))
+        self.assertTrue(
+            all(
+                run.median_elapsed_seconds == float(np.median(run.durations))
+                for run in study.runs
+            )
+        )
+        initial_residuals = [run.result.history[0].residual for run in study.runs]
+        np.testing.assert_allclose(initial_residuals, initial_residuals[0])
+        self.assertTrue(all(run.result.converged for run in study.runs))
+        self.assertTrue(
+            all(
+                difference.max_difference is not None
+                for difference in study.pairwise_differences
+            )
+        )
+
+    def test_retains_incomplete_statuses_and_validates_stopping_rule(self) -> None:
+        study = run_all_solver_comparison(
+            self.problem,
+            StoppingCriteria(1e-8, 0, StoppingRule.RELATIVE_L2),
+            repetitions=1,
+        )
+
+        self.assertTrue(
+            all(run.result.status is SolverStatus.MAX_ITER for run in study.runs)
+        )
+        self.assertTrue(
+            all(
+                difference.max_difference is None
+                for difference in study.pairwise_differences
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "relative-L2"):
+            run_all_solver_comparison(
+                self.problem,
+                StoppingCriteria(1e-8, 10, StoppingRule.ABSOLUTE_MAX),
+                repetitions=1,
+            )
 
 
 if __name__ == "__main__":

@@ -9,9 +9,11 @@ from .convergence import (
     run_smooth_harmonic_verification,
 )
 from .experiments import (
+    AllSolverComparisonStudy,
     CGPCGStudy,
     SolverScalingStudy,
     compare_methods,
+    run_all_solver_comparison,
     run_cg_pcg_study,
     run_multigrid_study,
     run_solver_scaling,
@@ -85,11 +87,27 @@ def main() -> None:
     parser.add_argument("--mg-pre-sweeps", type=int, default=2)
     parser.add_argument("--mg-post-sweeps", type=int, default=2)
     parser.add_argument("--mg-repetitions", type=int, default=3)
+    parser.add_argument(
+        "--all-solvers-comparison",
+        action="store_true",
+        help=(
+            "run all seven solvers on a fixed 65x65 problem; repeated Python "
+            "stationary solves may take minutes"
+        ),
+    )
+    parser.add_argument(
+        "--all-solvers-repetitions",
+        type=int,
+        default=3,
+        help="timing repetitions for the all-solvers comparison (default: 3)",
+    )
     args = parser.parse_args()
     if args.multigrid_study:
         mg_nx, mg_ny = args.mg_grid
         if (mg_nx - 2) * (mg_ny - 2) <= 1000:
             parser.error("--mg-grid must contain more than 1000 interior unknowns")
+    if args.all_solvers_comparison and args.all_solvers_repetitions < 1:
+        parser.error("--all-solvers-repetitions must be positive")
 
     problem = HeatProblem(
         args.lx,
@@ -99,6 +117,27 @@ def main() -> None:
         BoundaryConditions(args.left, args.right, args.bottom, args.top),
     )
     criteria = StoppingCriteria(args.tolerance, args.max_iterations)
+    all_solver_comparison = None
+    if args.all_solvers_comparison:
+        all_solver_problem = HeatProblem(
+            args.lx,
+            args.ly,
+            65,
+            65,
+            problem.boundaries,
+        )
+        all_solver_comparison = run_all_solver_comparison(
+            all_solver_problem,
+            StoppingCriteria(
+                args.tolerance,
+                args.max_iterations,
+                StoppingRule.RELATIVE_L2,
+            ),
+            sor_omega=args.omega,
+            pre_sweeps=args.mg_pre_sweeps,
+            post_sweeps=args.mg_post_sweeps,
+            repetitions=args.all_solvers_repetitions,
+        )
     comparison = compare_methods(problem, criteria, args.omega)
     scan = scan_sor(
         problem,
@@ -153,6 +192,7 @@ def main() -> None:
             scaling,
             cg_pcg,
             multigrid,
+            all_solver_comparison,
         ),
         *save_experiment_plots(
             comparison,
@@ -163,6 +203,7 @@ def main() -> None:
             scaling,
             cg_pcg,
             multigrid,
+            all_solver_comparison,
         ),
     )
 
@@ -213,6 +254,8 @@ def main() -> None:
             "Maximum temperature difference: "
             + ("unavailable" if difference is None else f"{difference:.3e}")
         )
+    if all_solver_comparison is not None:
+        _print_all_solver_comparison(all_solver_comparison)
     print(f"\nWrote {len(output_paths)} files to {args.output_dir}")
 
 
@@ -274,6 +317,34 @@ def _print_cg_pcg(study: CGPCGStudy) -> None:
                 f"{result.history[-1].relative_residual_l2:>13.3e} "
                 f"{run.elapsed_seconds:>12.4f}"
             )
+
+
+def _print_all_solver_comparison(study: AllSolverComparisonStudy) -> None:
+    print(
+        f"\nAll-solvers comparison ({study.problem.nx}x{study.problem.ny}, "
+        f"{study.criteria.rule.value}, tolerance={study.criteria.tolerance:g})\n"
+        f"{'Method':<16} {'Status':<10} {'Iterations*':>12} "
+        f"{'Rel L2 res.':>13} {'Median (s)':>12}"
+    )
+    for run in study.runs:
+        result = run.result
+        print(
+            f"{result.method:<16} {result.status.value:<10} "
+            f"{result.iterations:>12d} "
+            f"{result.history[-1].relative_residual_l2:>13.3e} "
+            f"{run.median_elapsed_seconds:>12.4f}"
+        )
+    available = [
+        difference.max_difference
+        for difference in study.pairwise_differences
+        if difference.max_difference is not None
+    ]
+    unavailable = len(study.pairwise_differences) - len(available)
+    agreement = "unavailable" if not available else f"{max(available):.3e}"
+    print(f"Largest converged-pair temperature difference: {agreement}")
+    if unavailable:
+        print(f"Field agreement unavailable for {unavailable} nonconverged pair(s).")
+    print("* Iterations are method-specific: sweeps, Krylov steps, or V-cycles.")
 
 
 if __name__ == "__main__":
