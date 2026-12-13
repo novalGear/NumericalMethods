@@ -1,4 +1,6 @@
 numerical_methods_python_assignment.md
+lab3_agent_task.md
+
 Differentiation/__pycache__
 Differentiation/plots/*.pdf
 
@@ -17,3 +19,11 @@ thermal_convergence_plots.md
 tests/*
 !tests/test_heat_equation.py
 !tests/test_heat_multigrid.py
+!/tests/test_nonlinear_equations.py
+!/tests/test_nonlinear_solvers.py
+
+# Keep generated nonlinear results local, except for an optional integration summary.
+/NonLinearEq/results/*
+!/NonLinearEq/results/tables/
+/NonLinearEq/results/tables/*
+!/NonLinearEq/results/tables/integration_metrics.csv
