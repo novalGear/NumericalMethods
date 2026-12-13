@@ -1,0 +1,34 @@
+% Из каталога NonLinearEq/report: pdflatex -halt-on-error report.tex
+\documentclass[12pt,a4paper]{article}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage{amsmath,amssymb,graphicx}
+\usepackage[a4paper,margin=25mm]{geometry}
+\setlength{\emergencystretch}{1em}
+
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert_\infty}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\resultfile}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\drawresult}[2]{%
+  \par\noindent\begin{minipage}{\linewidth}\centering
+    \includegraphics[width=\linewidth,height=.64\textheight,keepaspectratio]{#1}%
+    \refstepcounter{figure}\par\smallskip
+    \footnotesize Рис.~\thefigure. #2\par
+  \end{minipage}\par\medskip}
+\newcommand{\resultfigure}[2]{%
+  \IfFileExists{../results/figures/#1.pdf}{\drawresult{../results/figures/#1.pdf}{#2}}{%
+  \IfFileExists{../results/figures/#1.png}{\drawresult{../results/figures/#1.png}{#2}}{%
+  \IfFileExists{../results/#1.pdf}{\drawresult{../results/#1.pdf}{#2}}{%
+  \IfFileExists{../results/#1.png}{\drawresult{../results/#1.png}{#2}}{}}}}}
+
+\title{Лабораторная работа №~3\\Численные методы решения нелинейных уравнений и систем}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\input{theory}
+\input{problems}
+\input{experiments}
+\end{document}

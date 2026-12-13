@@ -1,0 +1,25 @@
+problem,target,method,verdict,status,reason,solution,reference_error,tolerance,residual_norm,iterations,function_evaluations,map_evaluations,derivative_evaluations,factorizations,linear_solves
+p1,r1,bisection,PASS,converged,bracket error bound met x_tol,-4.580078531801701,7.42427452848915e-09,1e-08,5.480526310552847e-08,25,27,0,0,0,0
+p1,r2,bisection,PASS,converged,bracket error bound met x_tol,-1.7814915120601658,5.498450583729664e-10,1e-08,2.6859340307439084e-09,25,27,0,0,0,0
+p1,r3,bisection,PASS,converged,bracket error bound met x_tol,5.187232023477554,4.294763655821043e-09,1e-08,1.0317934617809499e-08,26,28,0,0,0,0
+p1,r3,fixed_point,PASS,converged,residual met residual_tol,5.187232027794931,2.261302256556519e-11,1e-08,5.4326987353192635e-11,14,15,14,0,0,0
+p1,r3,newton,PASS,converged,residual met residual_tol,5.187232027772407,8.970602038971265e-14,1e-08,2.1582735598713043e-13,3,4,0,3,0,0
+p1,r3,modified_newton,PASS,converged,residual met residual_tol,5.187232027774898,2.580158309228864e-12,1e-08,6.199041280297024e-12,7,8,0,1,0,0
+p2,r1,bisection,PASS,converged,bracket error bound met x_tol,-0.9127652704715729,1.137049787658384e-09,1e-08,2.2651835962506084e-09,25,27,0,0,0,0
+p2,r2,bisection,PASS,converged,bracket error bound met x_tol,1.1183255881071088,3.4825209382916e-09,1e-08,6.918100092789814e-09,25,27,0,0,0,0
+p2,r2,fixed_point,PASS,converged,residual met residual_tol,1.1183255916302186,4.058886560187602e-11,1e-08,8.06308353418217e-11,10,11,10,0,0,0
+p2,r2,newton,PASS,converged,residual met residual_tol,1.1183255915896297,0.0,1e-08,2.220446049250313e-16,4,5,0,4,0,0
+p2,r2,modified_newton,PASS,converged,residual met residual_tol,1.1183255916141432,2.451350233911853e-11,1e-08,4.869682435071354e-11,10,11,0,1,0,0
+p2,r3,bisection,PASS,converged,bracket error bound met x_tol,35.771520636975765,2.5972042294597486e-09,1e-08,4.788662408827804e-07,28,30,0,0,0,0
+p3,r1,reduced_bisection,PASS,converged,bracket error bound met x_tol,"[0.5099609375, -0.20184990165777872]",0.00018921995074006048,0.001,0.00038074263368059746,8,10,0,0,0,0
+p3,r1,fixed_point,PASS,converged,residual met residual_tol,"[0.5101501574640495, -0.2018384153564564]",1.3309353619206377e-11,0.001,2.6642243966534807e-11,9,10,9,0,0,0
+p3,r1,newton,PASS,converged,residual met residual_tol,"[0.5101501574387319, -0.20183841526528487]",9.128922617840374e-11,0.001,9.201697737104553e-11,3,4,0,3,3,3
+p3,r1,modified_newton,PASS,converged,residual met residual_tol,"[0.5101501574426329, -0.20183841534356411]",1.3009981980616203e-11,0.001,1.3606005211386218e-11,9,10,0,1,1,9
+p4,r1,reduced_bisection,PASS,converged,bracket error bound met x_tol,"[-0.015311937254130381, -0.40155273437499994]",8.775730671484183e-06,1e-05,6.2820566061772e-05,11,13,0,0,0,0
+p4,r1,fixed_point,PASS,converged,residual met residual_tol,"[-0.015318147456514941, -0.4015615101086812]",3.009759108607568e-12,1e-05,2.102562568495614e-11,10,11,10,0,0,0
+p4,r1,newton,PASS,converged,residual met residual_tol,"[-0.01531814746164823, -0.40156151011092944]",5.258016244624741e-12,1e-05,3.757549826843842e-11,3,4,0,3,3,3
+p4,r1,modified_newton,PASS,converged,residual met residual_tol,"[-0.015318147448101867, -0.40156151009461793]",1.1053491455470521e-11,1e-05,7.944866986520083e-11,8,9,0,1,1,8
+p4,r2,reduced_bisection,PASS,converged,bracket error bound met x_tol,"[0.360262570076618, 0.31530029296874995]",6.2842543289698405e-06,1e-05,4.008076113759529e-05,12,14,0,0,0,0
+p4,r2,fixed_point,PASS,converged,residual met residual_tol,"[0.3602642908145537, 0.31530657721115385]",1.19250720409525e-11,1e-05,4.132649777943698e-11,22,23,22,0,0,0
+p4,r2,newton,PASS,converged,residual met residual_tol,"[0.3602642908063571, 0.3153065772231093]",3.036459972349803e-14,1e-05,2.1405099914773018e-13,3,4,0,3,3,3
+p4,r2,modified_newton,PASS,converged,residual met residual_tol,"[0.3602642908051631, 0.3153065772204957]",2.583211422546583e-12,1e-05,1.7903012405895424e-11,6,7,0,1,1,6
