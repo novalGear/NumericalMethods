@@ -6,3 +6,5 @@
 !/results/figures/*.png
 /results/tables/*
 !/results/tables/*.csv
+
+/lab5_agent_task.md
