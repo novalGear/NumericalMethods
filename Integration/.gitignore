@@ -1,1 +1,8 @@
-/results/
+# Share the PNG figures and CSV tables used by the README.
+/results/*
+!/results/figures/
+!/results/tables/
+/results/figures/*
+!/results/figures/*.png
+/results/tables/*
+!/results/tables/*.csv

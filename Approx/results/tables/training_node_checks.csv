@@ -1,0 +1,31 @@
+label,method,degree,boundary,continuation,training_start_year,training_end_year,training_count,target_year,prediction_millions,actual_millions,signed_error_millions,absolute_error_millions,relative_error_percent
+Newton,newton,,,,1910,2000,10,1910,92.228496,92.228496,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1910,92.228496,92.228496,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1910,92.228496,92.228496,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1920,106.021537,106.021537,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1920,106.021537,106.021537,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1920,106.021537,106.021537,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1930,123.202624,123.202624,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1930,123.202624,123.202624,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1930,123.202624,123.202624,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1940,132.164569,132.164569,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1940,132.164569,132.164569,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1940,132.164569,132.164569,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1950,151.325798,151.325798,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1950,151.325798,151.325798,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1950,151.325798,151.325798,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1960,179.323175,179.323175,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1960,179.323175,179.323175,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1960,179.323175,179.323175,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1970,203.211926,203.211926,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1970,203.211926,203.211926,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1970,203.211926,203.211926,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1980,226.54580499999992,226.545805,-8.526512829121202e-14,8.526512829121202e-14,3.763703692999834e-14
+Spline (natural),spline,,natural,,1910,2000,10,1980,226.545805,226.545805,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1980,226.545805,226.545805,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,1990,248.709873,248.709873,0.0,0.0,0.0
+Spline (natural),spline,,natural,,1910,2000,10,1990,248.709873,248.709873,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,1990,248.709873,248.709873,0.0,0.0,0.0
+Newton,newton,,,,1910,2000,10,2000,281.42190600000004,281.421906,5.684341886080802e-14,5.684341886080802e-14,2.0198647528457866e-14
+Spline (natural),spline,,natural,,1910,2000,10,2000,281.421906,281.421906,0.0,0.0,0.0
+Spline (clamped),spline,,clamped,,1910,2000,10,2000,281.421906,281.421906,0.0,0.0,0.0

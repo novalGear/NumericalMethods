@@ -1,0 +1,7 @@
+quantity,rule,n,h,value,evaluations,abs_error_to_sinc
+trapezoid_coarse,trapezoid,4,0.5,1.59632175,0,0.009091226802694807
+trapezoid_fine,trapezoid,8,0.25,1.603144375,0,0.0022686018026947252
+correction,trapezoid,8,0.25,0.0022742083333333607,0,
+estimated_error,trapezoid,8,0.25,0.0022742083333333607,0,
+trapezoid_refined,trapezoid,8,0.25,1.6054185833333334,0,5.606530638635476e-06
+simpson,simpson,8,0.25,1.6054185833333332,0,5.606530638413432e-06
