@@ -1,3 +1,4 @@
+import csv
 import tempfile
 import unittest
 from pathlib import Path
@@ -134,8 +135,10 @@ class LinearSystemTests(unittest.TestCase):
             ExperimentConfig(benchmark_repetitions=1, benchmark_warmups=0),
         )
         self.assertEqual(len(results.metrics), 9)
-        self.assertEqual(len(results.sor_scan), 21)
-        self.assertEqual(results.best_sor_omegas, (1.0, 1.01))
+        self.assertEqual(len(results.sor_scan), 42)
+        self.assertEqual(results.best_sor_omegas, (0.99,))
+        selected_sor = next(metric for metric in results.metrics if metric.method == "sor")
+        self.assertEqual((selected_sor.omega, selected_sor.iterations), (1.01, 7))
 
         with tempfile.TemporaryDirectory() as directory:
             paths = (
@@ -144,6 +147,16 @@ class LinearSystemTests(unittest.TestCase):
             )
             self.assertEqual(len(paths), 10)
             self.assertTrue(all(Path(path).is_file() for path in paths))
+            with (Path(directory) / "slau_sor_scan.csv").open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 42)
+            self.assertTrue(all(row["status"] == "converged" for row in rows))
+            work = {float(row["omega"]): int(row["iterations"]) for row in rows}
+            self.assertEqual(set(omega for omega in work if omega >= 1.0), {
+                1.0, 1.01, *(1.0 + step / 100 for step in range(5, 100, 5)),
+            })
+            self.assertEqual(work[0.99], 6)
+            self.assertEqual(work[1.0], 7)
 
 
 if __name__ == "__main__":

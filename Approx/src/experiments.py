@@ -94,6 +94,7 @@ class Study:
     curves: tuple[Curve, ...]
     selected_degree: int
     modern_selected_degree: int | None
+    modern_curves: tuple[Curve, ...] = ()
 
 
 _NEWTON = Configuration("Newton", "newton")
@@ -258,7 +259,7 @@ def run_experiments(data: PopulationData) -> Study:
     study. A modern history, if supplied, is the full 1910–2020 sequence.
     Degree selection uses only horizon-10 historical MAE on the respective
     history. Include modern horizon tables when there is modern history and
-    ``modern_forecasts`` only when there is also a modern control. Its
+    ``modern_forecasts`` and ``modern_curves`` only when there is also a modern control. Its
     target year may be any documented year after the modern training cutoff.
     """
     history = _census_history(tuple(data.history), 2000)
@@ -287,16 +288,17 @@ def run_experiments(data: PopulationData) -> Study:
         "training_node_checks": _interpolation_rows(history, history, _fit(history, _INTERPOLANTS)),
     }
     modern_selected_degree = None
+    modern_curves = ()
     if data.modern_history:
         modern = _census_history(tuple(data.modern_history), 2020)
         modern_rows, modern_summary, modern_selected_degree = _historical_forecasts(modern)
         if data.modern_control is not None:
-            tables["modern_forecasts"] = _forecast_rows(
-                modern, (data.modern_control,), _fit(modern, _FORECAST_CONFIGS),
-            )
+            modern_models = _fit(modern, _FORECAST_CONFIGS)
+            tables["modern_forecasts"] = _forecast_rows(modern, (data.modern_control,), modern_models)
+            modern_curves = _curves(modern[0].year, modern[-1].year, data.modern_control.year, modern_models)
         tables["modern_horizon_forecasts"] = modern_rows
         tables["modern_horizon_summary"] = modern_summary
     return Study(
         MappingProxyType(tables), _curves(history[0].year, history[-1].year, control.year, models),
-        selected_degree, modern_selected_degree,
+        selected_degree, modern_selected_degree, modern_curves=modern_curves,
     )

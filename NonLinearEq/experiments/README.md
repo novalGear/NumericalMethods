@@ -13,7 +13,13 @@ brackets and boxes rather than inferring them from sampled curves.
   decisions. Bisection uses the radius, not the midpoint error. System
   fixed-point summaries use stride 2 to compare the same phase of the
   alternating coordinate updates; the stride-1 samples are also exported.
-  Fewer than two accepted samples do not produce a summary estimate.
+  The plot marks a single accepted sample at its observed order with `n=1`,
+  without a median or range bar. With zero accepted samples it shows `n=0`
+  without a marker. A median and sample range require at least two samples.
+- **Bracket widths:** the dashed staircase is the theoretical midpoint budget
+  for sign-changing brackets without an early zero, using the same tolerance
+  and indexing as `bisection_intervals.csv`. Bracket rejections and exact
+  zeros of the float residual are plotted with distinct symbols.
 - **Basins:** every fixed-point branch gets its own series; no contraction
   bound is assumed over the full grid. Root assignment requires both solver
   success and distance at most `1e-6` to a known root in the problem domain.

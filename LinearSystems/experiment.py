@@ -31,8 +31,9 @@ from .systems import diagnose_system
 
 
 def default_sor_omegas() -> tuple[float, ...]:
-    regular_grid = (1.0,) + tuple(1.0 + step / 100 for step in range(5, 100, 5))
-    return tuple(sorted((*regular_grid, 1.01)))
+    under_relaxation = tuple(step / 100 for step in range(10, 100, 5))
+    over_relaxation = tuple(1.0 + step / 100 for step in range(5, 100, 5))
+    return (*under_relaxation, 0.97, 0.98, 0.99, 1.0, 1.01, *over_relaxation)
 
 
 @dataclass(frozen=True)

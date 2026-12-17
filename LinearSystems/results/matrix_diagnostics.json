@@ -1,0 +1,8 @@
+{
+  "size": 20,
+  "symmetric": true,
+  "diagonal_dominance_margin": 7.854641295237272,
+  "eigenvalue_min": 9.657797124947598,
+  "eigenvalue_max": 11.300128398425855,
+  "condition_number_2": 1.170052368281361
+}

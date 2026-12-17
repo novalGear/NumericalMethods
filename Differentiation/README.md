@@ -1,252 +1,190 @@
 # Numerical Differentiation
 
-## Task
+This experiment compares five finite-difference formulas for the first
+derivative. A fixed grid of 21 step sizes shows where Taylor truncation controls
+the error and where smaller steps stop improving the result in `float64`.
 
-Approximate the first derivative of five functions at the fixed point
+## Task and protocol
 
-$$
-x_0 = 1.
-$$
+The original task does not specify the evaluation point; this report assumes
+$x_0=1$. The argument $x$ and all tabulated quantities are dimensionless.
 
-The value $x_0=1$ is a working assumption because the original task does not
-specify the evaluation point. It must remain configurable.
+| ID | Function | Analytical derivative |
+| --- | --- | --- |
+| 1 | $\sin(x^2)$ | $2x\cos(x^2)$ |
+| 2 | $\cos(\sin x)$ | $-\sin(\sin x)\cos x$ |
+| 3 | $\exp(\sin(\cos x))$ | $-\exp(\sin(\cos x))\cos(\cos x)\sin x$ |
+| 4 | $\ln(x+3)$ | $1/(x+3)$ |
+| 5 | $\sqrt{x+3}$ | $1/(2\sqrt{x+3})$ |
 
-| Function | Analytical derivative |
-| --- | --- |
-| $f_1(x)=\sin(x^2)$ | $f_1'(x)=2x\cos(x^2)$ |
-| $f_2(x)=\cos(\sin x)$ | $f_2'(x)=-\sin(\sin x)\cos x$ |
-| $f_3(x)=\exp(\sin(\cos x))$ | $f_3'(x)=-\exp(\sin(\cos x))\cos(\cos x)\sin x$ |
-| $f_4(x)=\ln(x+3)$ | $f_4'(x)=1/(x+3)$ |
-| $f_5(x)=\sqrt{x+3}$ | $f_5'(x)=1/(2\sqrt{x+3})$ |
+For every function and method, the [sweep engine](diff_engine.py) uses
+$h_n=2^{1-n}$ for $n=1,\ldots,21$, i.e. $h=1$ through $2^{-20}$.
+There is no adaptive stopping rule. The widest stencil samples $x_0\pm3h$;
+its default range $[-2,4]$ lies in the smooth domain $x>-3$ of both the
+logarithm and square root. The error metric is scalar absolute error,
+$E_j(h)=|D_j(h)-f'(x_0)|$, using the analytical derivative evaluated in
+`float64` as the reference. In the CSV, `derivative_exact` refers to this
+floating-point evaluation, not an arbitrary-precision value. Work is counted
+as function calls per approximation; the reference derivative is evaluated
+once per function, and function samples are not cached across approximations.
 
-For every function and differentiation method, use the prescribed steps
+## Formulas and truncation error
 
-$$
-h_n=\frac{2}{2^n}=2^{1-n}, \qquad n=1,\ldots,21.
-$$
+Let $C(t)=(f(x_0+t)-f(x_0-t))/(2t)$. The table gives the formulas from
+[diff_methods.py](diff_methods.py) and the leading **signed** truncation terms
+in real arithmetic. All derivatives in the last column are at $x_0$.
 
-Thus, the experiment covers steps from $h=1$ down to $h=2^{-20}$.
+| Method | Formula | Calls | $D_j(h)-f'(x_0)$ |
+| --- | --- | ---: | --- |
+| $D_1$, forward | $(f(x_0+h)-f(x_0))/h$ | 2 | $\tfrac12 f''h+O(h^2)$ |
+| $D_2$, backward | $(f(x_0)-f(x_0-h))/h$ | 2 | $-\tfrac12 f''h+O(h^2)$ |
+| $D_3$, central | $C(h)$ | 2 | $\tfrac16 f^{(3)}h^2+O(h^4)$ |
+| $D_4$, fourth-order central | $\tfrac43 C(h)-\tfrac13 C(2h)$ | 4 | $-\tfrac1{30}f^{(5)}h^4+O(h^6)$ |
+| $D_5$, sixth-order central | $\tfrac32 C(h)-\tfrac35 C(2h)+\tfrac1{10} C(3h)$ | 6 | $\tfrac1{140}f^{(7)}h^6+O(h^8)$ |
 
-The absolute approximation error is
-
-$$
-E_j(h)=\left|D_j(h)-f'(x_0)\right|.
-$$
-
-## Differentiation Methods
-
-### Forward difference
-
-$$
-D_1(h)=\frac{f(x_0+h)-f(x_0)}{h}.
-$$
-
-Its theoretical truncation-error order is $O(h)$.
-
-### Backward difference
-
-$$
-D_2(h)=\frac{f(x_0)-f(x_0-h)}{h}.
-$$
-
-Its theoretical truncation-error order is $O(h)$.
-
-### Central difference
+One-sided Taylor expansions at $x_0$ give the opposite signs for $D_1$ and
+$D_2$. In $C(t)$, the even Taylor terms cancel before division by $2t$:
 
 $$
-D_3(h)=\frac{f(x_0+h)-f(x_0-h)}{2h}.
+C(t)=f'(x_0)+\frac{f^{(3)}(x_0)}{3!}t^2+\frac{f^{(5)}(x_0)}{5!}t^4
++\frac{f^{(7)}(x_0)}{7!}t^6+O(t^8).
 $$
 
-Symmetry eliminates the leading even-power terms in the numerator, giving an
-error of $O(h^2)$.
+In both central combinations the weights sum to one. In $D_4$, the weighted
+sum of squared offsets is $(4-2^2)/3=0$, and the fourth-power sum is $-4$.
+In $D_5$ the squared and fourth-power sums are zero, while the sixth-power sum
+is $3/2-(3/5)2^6+(1/10)3^6=36$. Dividing those surviving sums by the respective
+factorials gives the coefficients above. A sufficient condition for all these
+expansions is $f\in C^9$ on a neighborhood containing the stencil as $h\to0$.
+If a leading derivative vanishes, the actual truncation error may fall faster
+than its nominal order.
 
-### Fourth-order central formula
-
-$$
-D_4(h)=
-\frac{4}{3}\frac{f(x_0+h)-f(x_0-h)}{2h}
--\frac{1}{3}\frac{f(x_0+2h)-f(x_0-2h)}{4h}.
-$$
-
-This linear combination cancels the $O(h^2)$ term of the central difference:
-
-$$
-D_4(h)=f'(x_0)+O(h^4).
-$$
-
-### Sixth-order central formula
+For $h>0$, nearby function values are subtracted and the evaluation errors in
+the numerator are then amplified by division by $h$. A qualitative model is
 
 $$
-D_5(h)=
-\frac{3}{2}\frac{f(x_0+h)-f(x_0-h)}{2h}
--\frac{3}{5}\frac{f(x_0+2h)-f(x_0-2h)}{4h}
-+\frac{1}{10}\frac{f(x_0+3h)-f(x_0-3h)}{6h}.
+E(h)\approx C_T h^p+C_R\frac{\varepsilon}{h},\qquad
+\varepsilon=2^{-52}\approx2.22\times10^{-16}.
 $$
 
-This combination cancels both the $O(h^2)$ and $O(h^4)$ terms:
+For positive $C_T,C_R,p$, differentiating the model gives
+$pC_T h^{p-1}-C_R\varepsilon/h^2$. Multiplying by $h^2$ shows that its sign
+changes once, from negative to positive, at
+$h_{\mathrm{opt}}=(C_R\varepsilon/(pC_T))^{1/(p+1)}$.
+This is the minimum of the model. Actual truncation and rounding contributions
+can have either sign and can cancel, and the sweep samples only dyadic steps;
+the model therefore does not predict the exact measured minimum.
 
-$$
-D_5(h)=f'(x_0)+O(h^6).
-$$
+## Observed order
 
-## Expected Accuracy
+The [report generator](reporting.py) computes $p_{\mathrm{obs}}(h)=
+\log_2(E(h)/E(h/2))$ for neighboring dyadic steps. It uses the same rule for
+every pair, without comparing slopes to the theoretical order:
 
-In the truncation-dominated region, the expected ranking is:
+1. Both errors must exceed $32\varepsilon\max(1,|f'(x_0)|)/h$ at their
+   respective steps. This round-off proxy is a heuristic for these functions at
+   $x_0=1$, not a bound; it excludes zero and near-round-off errors from the fit.
+2. Require three consecutive positive slopes (four samples) whose largest and
+   smallest slopes differ by at most $1/8$. This screens out unstable
+   transitions and isolated slopes, though a stable slope alone cannot prove
+   asymptotic behavior.
+3. Use the finest qualifying window and report its median slope and inclusive
+   step range. If no window qualifies, leave the corresponding CSV fields
+   blank.
 
-1. sixth-order central formula;
-2. fourth-order central formula;
-3. second-order central difference;
-4. forward and backward differences.
+## Experimental results
 
-This ranking is not guaranteed for every tested value of $h$. The total
-floating-point error can be described qualitatively by
+The [raw sweep](results/diff_errors.csv) contains 525 measurements; the
+[summary](results/diff_summary.csv) contains all 25 function–method pairs.
+Both files are sorted by function label and method, then by increasing $n$ for
+the raw sweep. Values retain round-trip float precision; only the table below
+rounds for display. If several samples share the minimum error, the table
+reports the largest tied step.
 
-$$
-E(h)\approx C_T h^p+C_R\frac{\varepsilon_{\mathrm{mach}}}{h},
-$$
+| Function ID | Method | Theoretical order | Observed order | Fit range $[h_{\min},h_{\max}]$ | Best tested $h$ | Min. absolute error |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | $D_1$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $1.090\times10^{-6}$ |
+| 1 | $D_2$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $1.090\times10^{-6}$ |
+| 1 | $D_3$ | 2 | 2.000 | $[2^{-16},2^{-13}]$ | $2^{-19}$ | $1.492\times10^{-11}$ |
+| 1 | $D_4$ | 4 | 4.000 | $[2^{-9},2^{-6}]$ | $2^{-13}$ | $6.661\times10^{-15}$ |
+| 1 | $D_5$ | 6 | 5.993 | $[2^{-7},2^{-4}]$ | $2^{-9}$ | $6.439\times10^{-15}$ |
+| 2 | $D_1$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.063\times10^{-7}$ |
+| 2 | $D_2$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.064\times10^{-7}$ |
+| 2 | $D_3$ | 2 | 2.000 | $[2^{-14},2^{-11}]$ | $2^{-18}$ | $2.600\times10^{-12}$ |
+| 2 | $D_4$ | 4 | 4.000 | $[2^{-8},2^{-5}]$ | $2^{-11}$ | $4.236\times10^{-14}$ |
+| 2 | $D_5$ | 6 | 5.979 | $[2^{-6},2^{-3}]$ | $2^{-8}$ | $6.051\times10^{-15}$ |
+| 3 | $D_1$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.448\times10^{-7}$ |
+| 3 | $D_2$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.448\times10^{-7}$ |
+| 3 | $D_3$ | 2 | 1.999 | $[2^{-15},2^{-12}]$ | $2^{-18}$ | $7.008\times10^{-12}$ |
+| 3 | $D_4$ | 4 | 4.000 | $[2^{-9},2^{-6}]$ | $2^{-11}$ | $7.816\times10^{-14}$ |
+| 3 | $D_5$ | 6 | 5.976 | $[2^{-6},2^{-3}]$ | $2^{-8}$ | $2.442\times10^{-15}$ |
+| 4 | $D_1$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.980\times10^{-8}$ |
+| 4 | $D_2$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $2.980\times10^{-8}$ |
+| 4 | $D_3$ | 2 | 2.000 | $[2^{-13},2^{-10}]$ | $2^{-16}$ | $0$ |
+| 4 | $D_4$ | 4 | 4.000 | $[2^{-7},2^{-4}]$ | $2^{-17}$ | $0$ |
+| 4 | $D_5$ | 6 | 6.012 | $[2^{-5},2^{-2}]$ | $2^{-17}$ | $0$ |
+| 5 | $D_1$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $1.490\times10^{-8}$ |
+| 5 | $D_2$ | 1 | 1.000 | $[2^{-20},2^{-17}]$ | $2^{-20}$ | $1.490\times10^{-8}$ |
+| 5 | $D_3$ | 2 | 2.000 | $[2^{-12},2^{-9}]$ | $2^{-15}$ | $0$ |
+| 5 | $D_4$ | 4 | 4.001 | $[2^{-6},2^{-3}]$ | $2^{-9}$ | $0$ |
+| 5 | $D_5$ | 6 | Insufficient data | — | $2^{-12}$ | $0$ |
 
-where $p$ is the theoretical order and
-$\varepsilon_{\mathrm{mach}}\approx2.22\cdot10^{-16}$ for `float64`.
+The 24 accepted windows agree with the nominal orders to within 0.025. For
+the square root with $D_5$, the last three slopes above the round-off proxy
+are about 6.17, 6.04 and 6.01, too spread out under the stability rule; finer
+samples fall below the proxy. The data are compatible with sixth-order
+truncation, but do not support an estimate under this protocol.
 
-For large $h$, truncation error dominates. Decreasing $h$ should then reduce
-the error approximately as $h^p$. For very small $h$, subtraction of nearby
-function values causes cancellation and round-off amplification. Each error
-curve may therefore reach a minimum and then flatten or increase.
+The smallest tested step is best **within the tested range** for every
+one-sided curve. The central curves eventually become irregular as $h$
+decreases. For example, on $f_1$, reducing $h$ from the $D_5$ minimum at
+$2^{-9}$ to $2^{-20}$ increases its error from $6.44\times10^{-15}$ to
+$1.49\times10^{-11}$, where all three central formulas give the same result.
+Higher order yields lower measured minima on $f_1$–$f_3$, but does not
+guarantee smaller error at a fixed step. The 13 zero samples on the logarithm
+and 22 on the square root are matches to the rounded reference, not evidence
+of exactness in real arithmetic.
 
-Higher-order formulas generally reach smaller errors with larger steps, but
-they evaluate the function at more points and combine more floating-point
-values. Consequently, they are not necessarily the most accurate methods at
-every individual step.
+### Error curves
 
-Forward and backward differences have the same theoretical order, but their
-error constants and signs differ. Their measured absolute errors therefore do
-not need to coincide.
+The markers show the actual samples. Exact zeros remain in the CSV and leave
+gaps in the lines on the log-log axes. The separate right-hand panel shows
+theoretical slopes normalized at an arbitrary $h_*$ in the truncation regime:
+with $E_*=C_T h_*^p$, the leading-term model gives $E/E_*=(h/h_*)^p$. These
+dashed lines compare slopes without obscuring samples or implying error bounds.
 
-## Plots
+![Error for sin(x²): central methods level off at small steps](plots/diff_f01.png)
 
-The experiment produces exactly five primary figures:
+![Error for cos(sin x): sixth order reaches its minimum at a coarser step than fourth order](plots/diff_f02.png)
 
-- `diff_f01`: error curves for $\sin(x^2)$;
-- `diff_f02`: error curves for $\cos(\sin x)$;
-- `diff_f03`: error curves for $\exp(\sin(\cos x))$;
-- `diff_f04`: error curves for $\ln(x+3)$;
-- `diff_f05`: error curves for $\sqrt{x+3}$.
+![Error for exp(sin(cos x)): forward error is nonmonotone at coarse steps](plots/diff_f03.png)
 
-Each figure contains five curves, one for each differentiation formula. The
-horizontal axis is the step $h$, and the vertical axis is the absolute error
-$E_j(h)$. Both axes use logarithmic scales. Markers distinguish sampled steps,
-and every figure includes a legend, grid, and function title. Figures are
-saved in PNG and PDF formats.
+![Error for ln(x+3): 13 zero samples omitted](plots/diff_f04.png)
 
-The analytical derivative is the reference value and is not plotted as a
-sixth curve.
+![Error for sqrt(x+3): 22 zero samples omitted, leaving gaps](plots/diff_f05.png)
 
-If an error is exactly zero in `float64`, the zero remains in the numerical
-data but is omitted from the logarithmic plot. It must not be replaced with an
-arbitrary positive value. When this occurs, the figure contains the number of
-omitted points and the command logs the same count for that function.
+## Reproduce from the repository root
 
-Plots are written to `Differentiation/plots/` with the following filenames:
-
-```text
-diff_f01.png  diff_f01.pdf
-diff_f02.png  diff_f02.pdf
-diff_f03.png  diff_f03.pdf
-diff_f04.png  diff_f04.pdf
-diff_f05.png  diff_f05.pdf
-```
-
-## Sources and Launch
-
-The differentiation implementation is divided by responsibility:
-
-- `diff_methods.py` contains the five pure finite-difference calculations;
-- `diff_engine.py` configures and executes every function, method, and step
-  combination and returns immutable result records;
-- `main.py` declares the function samples and analytical derivatives and is the
-  command-line entry point;
-- `plotting.py` groups result records and saves the five required error plots;
-- `requirements.txt` declares the plotting dependency.
-
-From the repository root, create an isolated environment and install the
-dependency with:
+The published run used Python 3.12.3 and Matplotlib 3.11.2. Run the default sweep
+and the targeted [artifact tests](test_differentiation_artifacts.py):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -r Differentiation/requirements.txt
+.venv/bin/python -m pip install -r Differentiation/requirements.txt pytest
+MPLBACKEND=Agg .venv/bin/python -m Differentiation.main
+MPLBACKEND=Agg .venv/bin/python -m pytest -q Differentiation/test_differentiation_artifacts.py
 ```
 
-Run the complete differentiation and plotting experiment with:
+The [CLI](main.py) defines the samples and writes both CSVs to
+`Differentiation/results/`; the [plotter](plotting.py) writes PNG and PDF
+figures to `Differentiation/plots/`. PDFs are generated locally. To try another
+evaluation point without replacing the published artifacts:
 
 ```bash
-.venv/bin/python -m Differentiation.main
+MPLBACKEND=Agg .venv/bin/python -m Differentiation.main --x0 2 --output-dir /tmp/diff-x2
 ```
 
-The command evaluates all five functions with all five methods for the default
-inclusive range $n=1,\ldots,21$, prints the generated paths, and saves plots in
-`Differentiation/plots/`.
-
-## Observed Order
-
-The observed convergence order can be estimated from adjacent steps by
-
-$$
-p_{\mathrm{obs}}=
-\frac{\ln(E(h)/E(h/2))}{\ln 2}.
-$$
-
-Only points in the truncation-dominated region should be used. Zero errors and
-points affected by round-off must be excluded from this estimate.
-
-| Method | Expected order |
-| --- | ---: |
-| Forward difference | 1 |
-| Backward difference | 1 |
-| Central difference | 2 |
-| Fourth-order central formula | 4 |
-| Sixth-order central formula | 6 |
-
-Special function values may suppress a leading error coefficient, causing the
-measured order to differ from the general theoretical order.
-
-## Output Data
-
-The experiment should produce `diff_errors.csv` with one row for every
-function, method, and tested step:
-
-```text
-function_id,x0,method,n,h,derivative_exact,derivative_numeric,abs_error
-```
-
-The expected number of data rows is
-$5\times5\times21=525$.
-
-The experiment should also produce `diff_summary.csv` with one summary row for
-every function-method pair:
-
-```text
-function_id,method,theoretical_order,observed_order,slope_h_min,slope_h_max,h_best_tested,min_abs_error
-```
-
-The expected number of summary rows is $5\times5=25$.
-
-## Experimental Results
-
-This section must be completed after running the experiment. Generated results
-should be referenced from:
-
-- `results/lab1/diff_errors.csv`;
-- `results/lab1/diff_summary.csv`;
-- `Differentiation/plots/diff_f01.png` through `diff_f05.png`;
-- the corresponding PDF figures.
-
-| Function | Method | Theoretical order | Observed order | Best tested $h$ | Minimum absolute error |
-| --- | --- | ---: | ---: | ---: | ---: |
-| To be measured | To be measured | - | - | - | - |
-
-The final analysis should address whether each method demonstrates its
-theoretical order, which tested step minimizes its error, where round-off
-begins to dominate, and whether higher-order methods are consistently more
-accurate. Zero errors, overlapping curves, non-monotonic behavior, and other
-deviations from the expectations are experimental results and must not be
-hidden or replaced with theoretical values.
+The CLI rejects non-finite points, points whose widest stencil violates the
+logarithm's domain, and points too large to resolve the finest step. Last-bit
+errors and exact-zero counts can depend on the platform math library; the
+reported minima and slope windows describe only this precision and grid.

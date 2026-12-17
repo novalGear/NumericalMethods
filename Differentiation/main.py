@@ -1,10 +1,13 @@
+import argparse
 import logging
 import math
-
-logger = logging.getLogger()
+from pathlib import Path
 
 from .diff_engine import DifferentiationEngine
 from .diff_methods import differentiation_methods
+from .reporting import save_error_tables
+
+LAB_DIR = Path(__file__).resolve().parent
 
 differentiator: DifferentiationEngine = DifferentiationEngine()
 
@@ -43,11 +46,24 @@ differentiator.add_sample(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the numerical differentiation sweep.")
+    parser.add_argument("--x0", type=float, default=1.0, help="evaluation point (default: 1)")
+    parser.add_argument("--output-dir", type=Path, default=LAB_DIR,
+                        help="write results/ and plots/ under this directory")
+    args = parser.parse_args()
+    if not math.isfinite(args.x0) or args.x0 - 3 <= -3:
+        parser.error("--x0 must be finite and x0 - 3 must exceed -3 for the log stencil")
+    smallest_step = 2.0 ** -20
+    if not args.x0 - smallest_step < args.x0 < args.x0 + smallest_step:
+        parser.error("--x0 is too large to resolve the smallest step in float64")
+
     from .plotting import save_error_plots
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    results = differentiator.run_all(x=1.0)
-    for output_path in save_error_plots(results):
+    results = differentiator.run_all(x=args.x0)
+    tables = save_error_tables(results, args.output_dir / "results")
+    plots = save_error_plots(results, args.output_dir / "plots")
+    for output_path in (*tables, *plots):
         print(output_path)
 
 

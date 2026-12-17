@@ -215,6 +215,7 @@ def test_modern_split_uses_rolling_cutoffs_through_2020_without_2025_truth():
     second = run_experiments(_data(modern=modern, modern_control=Observation(2025, 900_000_000)))
 
     assert baseline.modern_selected_degree is None
+    assert not baseline.modern_curves and not without_control.modern_curves
     assert tuple(baseline.tables) == (
         "primary_forecasts", "interpolation_errors", "interpolation_summary", "horizon_forecasts",
         "horizon_summary", "spacing_forecasts", "window_forecasts", "training_node_checks",
@@ -239,6 +240,14 @@ def test_modern_split_uses_rolling_cutoffs_through_2020_without_2025_truth():
     forecasts = first.tables["modern_forecasts"]
     _assert_matrix(forecasts, lambda r: (r.training_start_year, r.cutoff_year, r.training_count,
                                         r.target_year, r.horizon_years), {(1910, 2020, 12, 2025, 5)})
+    _assert_same_records(first.modern_curves, second.modern_curves)
+    for curve, row in zip(first.modern_curves, forecasts, strict=True):
+        assert curve.label == row.label
+        assert (curve.training_years[0], curve.training_years[-1]) == (1910, 2020)
+        assert (curve.forecast_years[0], curve.forecast_years[-1]) == (2020, 2025)
+        assert curve.forecast_values_millions[0] == pytest.approx(curve.training_values_millions[-1])
+        assert curve.forecast_values_millions[-1] == pytest.approx(row.prediction_millions)
+    _assert_same_records(first.curves, baseline.curves)
     for before, after in zip(forecasts, second.tables["modern_forecasts"], strict=True):
         assert after.prediction_millions == pytest.approx(before.prediction_millions, rel=1e-10, abs=1e-8)
         assert after.actual_millions == pytest.approx(900.0)
@@ -275,6 +284,7 @@ def test_offline_alternate_modern_control_only_changes_the_final_forecast(local_
     rows = study.tables["modern_forecasts"]
     _assert_matrix(rows, lambda r: (r.cutoff_year, r.target_year, r.horizon_years), {(2020, 2024, 4)})
     assert all(r.actual_millions == pytest.approx(340.110988) for r in rows)
+    assert {curve.forecast_years[-1] for curve in study.modern_curves} == {2024}
 
 
 @pytest.mark.parametrize("year,population", [(2020, 331_449_281), (2010, 308_745_538)])

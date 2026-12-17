@@ -1,0 +1,221 @@
+problem,root,method,digits,tolerance,reached,iterations,error_at_hit,x_tol,residual_tol,max_iter,terminal_iterations,terminal_status,terminal_reason
+p1,r3,bisection,2,0.01,True,5,0.0002679722276825385,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,3,0.001,True,5,0.0002679722276825385,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,4,0.0001,True,11,7.265972768271614e-05,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,5,1e-05,True,14,5.824598171062301e-07,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,6,1e-06,True,14,5.824598171062301e-07,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,7,1e-07,True,21,1.0255227617751484e-08,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,8,1e-08,True,25,1.665701514962325e-09,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,9,1e-09,True,28,1.755859284846113e-10,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,10,1e-10,True,31,1.067840880280048e-11,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,11,1e-11,True,35,9.629457442090622e-13,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,bisection,12,1e-12,True,35,9.629457442090622e-13,1e-14,,200,46,converged,bracket error bound met x_tol
+p1,r3,fixed_point,2,0.01,True,2,0.0058254638767200545,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,3,0.001,True,4,0.0002300798482270321,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,4,0.0001,True,5,4.5821558327379576e-05,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,5,1e-05,True,6,9.126689046450774e-06,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,6,1e-06,True,8,3.6209529968236226e-07,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,7,1e-07,True,9,7.212389101998057e-08,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,8,1e-08,True,11,2.8614872076492933e-09,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,9,1e-09,True,12,5.699646803624776e-10,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,10,1e-10,True,14,2.2613182902819315e-11,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,11,1e-11,True,15,4.504113103553461e-12,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,fixed_point,12,1e-12,True,16,8.97220541151253e-13,,1e-14,200,20,converged,residual met residual_tol
+p1,r3,newton,2,0.01,True,1,0.00215020671153992,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,3,0.001,True,2,7.442188094058044e-07,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,4,0.0001,True,2,7.442188094058044e-07,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,5,1e-05,True,2,7.442188094058044e-07,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,6,1e-06,True,2,7.442188094058044e-07,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,7,1e-07,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,8,1e-08,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,9,1e-09,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,10,1e-10,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,11,1e-11,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,newton,12,1e-12,True,3,8.986635764383918e-14,,1e-14,200,4,converged,residual met residual_tol
+p1,r3,modified_newton,2,0.01,True,1,0.00215020671153992,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,3,0.001,True,2,6.949603124811124e-05,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,4,0.0001,True,2,6.949603124811124e-05,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,5,1e-05,True,3,2.2687540887571734e-06,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,6,1e-06,True,4,7.408921936449148e-08,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,7,1e-07,True,4,7.408921936449148e-08,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,8,1e-08,True,5,2.419509197902858e-09,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,9,1e-09,True,6,7.901340073219697e-11,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,10,1e-10,True,6,7.901340073219697e-11,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,11,1e-11,True,7,2.5803186464829905e-12,,1e-14,200,9,converged,residual met residual_tol
+p1,r3,modified_newton,12,1e-12,True,8,8.453728712563843e-14,,1e-14,200,9,converged,residual met residual_tol
+p2,r2,bisection,2,0.01,True,3,0.005825591589629826,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,3,0.001,True,8,3.378341037017403e-05,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,4,0.0001,True,8,3.378341037017403e-05,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,5,1e-05,True,13,2.8376833797371536e-06,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,6,1e-06,True,17,5.488650204509714e-07,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,7,1e-07,True,19,2.3339569481596465e-08,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,8,1e-08,True,24,5.458176004570355e-09,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,9,1e-09,True,26,9.87827690824979e-10,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,10,1e-10,True,31,9.938809843042705e-12,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,11,1e-11,True,31,9.938809843042705e-12,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,bisection,12,1e-12,True,37,9.751265782324336e-13,1e-14,,200,45,converged,bracket error bound met x_tol
+p2,r2,fixed_point,2,0.01,True,2,0.0016589077172764854,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,3,0.001,True,3,0.00018553528430174555,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,4,0.0001,True,4,2.0749078141517675e-05,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,5,1e-05,True,5,2.320424916084708e-06,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,6,1e-06,True,6,2.5949908675666616e-07,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,7,1e-07,True,7,2.902044724979583e-08,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,8,1e-08,True,8,3.245430906308052e-09,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,9,1e-09,True,9,3.6294487866364765e-10,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,10,1e-10,True,10,4.0588958928474325e-11,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,11,1e-11,True,11,4.539129140475794e-12,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,fixed_point,12,1e-12,True,12,5.076872934569256e-13,,1e-14,200,15,converged,residual met residual_tol
+p2,r2,newton,2,0.01,True,1,0.007532461919787053,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,3,0.001,True,2,2.764197969083344e-05,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,4,0.0001,True,2,2.764197969083344e-05,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,5,1e-05,True,3,3.7500079048805223e-10,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,6,1e-06,True,3,3.7500079048805223e-10,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,7,1e-07,True,3,3.7500079048805223e-10,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,8,1e-08,True,3,3.7500079048805223e-10,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,9,1e-09,True,3,3.7500079048805223e-10,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,10,1e-10,True,4,9.332659830400365e-17,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,11,1e-11,True,4,9.332659830400365e-17,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,newton,12,1e-12,True,4,9.332659830400365e-17,,1e-14,200,4,converged,residual met residual_tol
+p2,r2,modified_newton,2,0.01,True,1,0.007532461919787053,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,3,0.001,True,2,0.0008372300758548824,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,4,0.0001,True,3,9.549411154550664e-05,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,5,1e-05,True,5,1.249773412186418e-06,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,6,1e-06,True,6,1.4300273885499273e-07,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,7,1e-07,True,7,1.6362861381470504e-08,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,8,1e-08,True,8,1.8722955231322022e-09,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,9,1e-09,True,9,2.1423450131799656e-10,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,10,1e-10,True,10,2.4513595665716836e-11,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,11,1e-11,True,11,2.8049607760112996e-12,,1e-14,200,14,converged,residual met residual_tol
+p2,r2,modified_newton,12,1e-12,True,12,3.2094778071497423e-13,,1e-14,200,14,converged,residual met residual_tol
+p3,r1,bisection,2,0.01,True,3,0.008599842549259985,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,3,0.001,True,4,0.0007751574507400379,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,4,0.0001,True,10,4.2735575740037964e-05,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,5,1e-05,True,12,6.114481990015759e-06,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,6,1e-06,True,16,7.519730880648324e-07,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,7,1e-07,True,20,3.6717350760144926e-08,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,8,1e-08,True,22,9.54563917115011e-10,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,9,1e-09,True,22,9.54563917115011e-10,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,10,1e-10,True,30,2.332474182232049e-11,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,11,1e-11,True,33,5.862376934898792e-12,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,bisection,12,1e-12,True,36,6.859405089453065e-13,1e-14,,200,44,converged,bracket error bound met x_tol
+p3,r1,fixed_point,2,0.01,True,2,0.0005927574851973728,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,3,0.001,True,2,0.0005927574851973728,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,4,0.0001,True,3,5.932921216462685e-05,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,5,1e-05,True,4,3.59764099001397e-06,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,6,1e-06,True,5,3.6061408807995144e-07,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,7,1e-07,True,6,2.185639457425157e-08,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,8,1e-08,True,7,2.190783953932466e-09,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,9,1e-09,True,8,1.3278112825656652e-10,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,10,1e-10,True,9,1.3309398343538261e-11,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,11,1e-11,True,10,8.066792260603797e-13,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,fixed_point,12,1e-12,True,10,8.066792260603797e-13,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,newton,2,0.01,True,1,0.007351050534985434,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,3,0.001,True,2,1.3578416278980615e-05,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,4,0.0001,True,2,1.3578416278980615e-05,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,5,1e-05,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,6,1e-06,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,7,1e-07,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,8,1e-08,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,9,1e-09,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,10,1e-10,True,3,9.128921735477148e-11,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,11,1e-11,True,4,4.66875189722289e-17,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,newton,12,1e-12,True,4,4.66875189722289e-17,,1e-14,200,4,converged,residual met residual_tol
+p3,r1,modified_newton,2,0.01,True,1,0.007351050534985434,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,3,0.001,True,2,0.00038141478812341343,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,4,0.0001,True,3,4.696260970276317e-05,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,5,1e-05,True,4,2.87640290395402e-06,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,6,1e-06,True,5,2.995501146763639e-07,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,7,1e-07,True,6,2.0788563906912328e-08,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,8,1e-08,True,7,1.958675796056995e-09,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,9,1e-09,True,8,1.4615792792451887e-10,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,10,1e-10,True,9,1.3009973156983944e-11,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,11,1e-11,True,10,1.012448955363555e-12,,1e-14,200,12,converged,residual met residual_tol
+p3,r1,modified_newton,12,1e-12,True,11,8.728246167889391e-14,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,bisection,2,0.01,True,1,0.0015615101056714199,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,3,0.001,True,3,0.0009384898943285824,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,4,0.0001,True,6,9.898943285468474e-07,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,5,1e-05,True,6,9.898943285468474e-07,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,6,1e-06,True,6,9.898943285468474e-07,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,7,1e-07,True,16,7.436698483237451e-08,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,8,1e-08,True,18,1.9269604956686105e-09,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,9,1e-09,True,23,4.5722529756746063e-10,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,10,1e-10,True,27,1.0190443988462551e-11,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,11,1e-11,True,30,8.436045251429856e-12,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,bisection,12,1e-12,True,31,8.771716129407326e-13,1e-14,,200,41,converged,bracket error bound met x_tol
+p4,r1,fixed_point,2,0.01,True,1,0.008157886507315306,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,3,0.001,True,2,0.00010896043877171685,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,4,0.0001,True,3,7.710884305134128e-05,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,5,1e-05,True,4,1.4073996572206428e-06,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,6,1e-06,True,5,9.959575761907132e-07,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,7,1e-07,True,6,1.813207454842684e-08,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,8,1e-08,True,8,2.336103688828795e-10,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,9,1e-09,True,8,2.336103688828795e-10,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,10,1e-10,True,10,3.0097435097919646e-12,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,11,1e-11,True,10,3.0097435097919646e-12,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,fixed_point,12,1e-12,True,12,3.8817893526252776e-14,,1e-14,200,14,converged,residual met residual_tol
+p4,r1,newton,2,0.01,True,1,0.0010932000593038642,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,3,0.001,True,2,1.8295200351192141e-06,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,4,0.0001,True,2,1.8295200351192141e-06,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,5,1e-05,True,2,1.8295200351192141e-06,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,6,1e-06,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,7,1e-07,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,8,1e-08,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,9,1e-09,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,10,1e-10,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,11,1e-11,True,3,5.258000645809138e-12,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,newton,12,1e-12,True,4,2.0436296229270975e-16,,1e-14,200,4,converged,residual met residual_tol
+p4,r1,modified_newton,2,0.01,True,1,0.0010932000593038642,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,3,0.001,True,2,7.955278882133993e-05,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,4,0.0001,True,2,7.955278882133993e-05,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,5,1e-05,True,3,5.812676840006803e-06,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,6,1e-06,True,4,4.18676145879149e-07,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,7,1e-07,True,5,3.003317459832049e-08,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,8,1e-08,True,6,2.1525902882959126e-09,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,9,1e-09,True,7,1.5425476002066227e-10,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,10,1e-10,True,8,1.1053507054286125e-11,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,11,1e-11,True,9,7.920175069519831e-13,,1e-14,200,12,converged,residual met residual_tol
+p4,r1,modified_newton,12,1e-12,True,9,7.920175069519831e-13,,1e-14,200,12,converged,residual met residual_tol
+p4,r2,bisection,2,0.01,True,1,0.0003065772230789081,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,3,0.001,True,1,0.0003065772230789081,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,4,0.0001,True,7,7.220222307895472e-05,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,5,1e-05,True,11,1.039964421089695e-06,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,6,1e-06,True,14,7.91090266450273e-07,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,7,1e-07,True,18,9.996159299890814e-09,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,8,1e-08,True,18,9.996159299890814e-09,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,9,1e-09,True,23,7.326767419159294e-10,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,10,1e-10,True,27,6.212446154743234e-11,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,11,1e-11,True,29,6.245104850057577e-12,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,bisection,12,1e-12,True,32,7.398077982203638e-13,1e-14,,200,42,converged,bracket error bound met x_tol
+p4,r2,fixed_point,2,0.01,True,1,0.005470178906050959,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,3,0.001,True,3,0.0008122356142626245,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,4,0.0001,True,6,4.825772234233791e-05,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,5,1e-05,True,8,7.206049126806252e-06,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,6,1e-06,True,11,4.040429128941704e-07,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,7,1e-07,True,13,6.03305034925504e-08,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,8,1e-08,True,15,9.008369706159505e-09,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,9,1e-09,True,18,5.348608116130491e-10,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,10,1e-10,True,20,7.986379293986956e-11,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,11,1e-11,True,23,4.4779628617617155e-12,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,fixed_point,12,1e-12,True,25,6.686425023418913e-13,,1e-14,200,32,converged,residual met residual_tol
+p4,r2,newton,2,0.01,True,1,0.00033327652463600545,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,3,0.001,True,1,0.00033327652463600545,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,4,0.0001,True,2,1.447455945209618e-07,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,5,1e-05,True,2,1.447455945209618e-07,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,6,1e-06,True,2,1.447455945209618e-07,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,7,1e-07,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,8,1e-08,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,9,1e-09,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,10,1e-10,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,11,1e-11,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,newton,12,1e-12,True,3,3.0375285484888845e-14,,1e-14,200,4,converged,residual met residual_tol
+p4,r2,modified_newton,2,0.01,True,1,0.00033327652463600545,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,3,0.001,True,1,0.00033327652463600545,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,4,0.0001,True,2,8.476952064972593e-06,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,5,1e-05,True,2,8.476952064972593e-06,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,6,1e-06,True,3,2.337795994952389e-07,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,7,1e-07,True,4,4.33758666175825e-09,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,8,1e-08,True,4,4.33758666175825e-09,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,9,1e-09,True,5,6.022992146706074e-11,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,10,1e-10,True,5,6.022992146706074e-11,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,11,1e-11,True,6,2.583200736785192e-12,,1e-14,200,9,converged,residual met residual_tol
+p4,r2,modified_newton,12,1e-12,True,7,6.49928723304121e-14,,1e-14,200,9,converged,residual met residual_tol

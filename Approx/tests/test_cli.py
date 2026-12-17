@@ -98,7 +98,7 @@ def test_module_cli_exports_population_study(tmp_path):
     figures = output / "figures"
     assert {path.name for path in figures.iterdir()} == {
         "fitted_curves.png", "boundary_forecast.png", "interpolation_errors.png",
-        "horizon_errors.png", "node_count_errors.png",
+        "horizon_errors.png", "node_count_errors.png", "modern_boundary_forecast.png",
     }
     for path in figures.iterdir():
         with Image.open(path) as image:
@@ -117,7 +117,7 @@ def test_direct_script_cli_help():
     assert "--output-dir" in result.stdout
 
 
-def test_cli_rerun_reports_missing_modern_inputs_and_prunes_stale_tables(tmp_path, monkeypatch, capsys):
+def test_cli_rerun_reports_missing_modern_inputs_and_prunes_stale_outputs(tmp_path, monkeypatch, capsys):
     from Approx import main as cli
 
     data = tmp_path / "data"
@@ -128,20 +128,23 @@ def test_cli_rerun_reports_missing_modern_inputs_and_prunes_stale_tables(tmp_pat
     tables = output / "tables"
     modern_forecasts = tables / "modern_forecasts.csv"
     modern_history = {tables / "modern_horizon_forecasts.csv", tables / "modern_horizon_summary.csv"}
+    modern_plot = output / "figures" / "modern_boundary_forecast.png"
 
     cli.main(args)
     assert all(path.is_file() for path in modern_history | {modern_forecasts})
+    assert modern_plot.is_file()
     unrelated = tables / "modern_notes.csv"
     unrelated.write_text("keep this file\n", encoding="utf-8")
 
     (data / "population_modern_control.csv").unlink()
-    # A failed figure export must not prune a previously published CSV.
+    # A failed figure export must not prune previously published outputs.
     figure = output / "figures" / "node_count_errors.png"
     figure.unlink()
     figure.mkdir()
     with pytest.raises(OSError):
         cli.main(args)
     assert modern_forecasts.is_file()
+    assert modern_plot.is_file()
     figure.rmdir()
 
     capsys.readouterr()
@@ -150,6 +153,7 @@ def test_cli_rerun_reports_missing_modern_inputs_and_prunes_stale_tables(tmp_pat
     assert "Modern forecast skipped: no modern control; historical validation is still available." in stdout
     assert str(tables / "modern_horizon_summary.csv") in stdout
     assert not modern_forecasts.exists()
+    assert not modern_plot.exists()
     assert all(path.is_file() for path in modern_history)
 
     (data / "population_modern_census.csv").unlink()

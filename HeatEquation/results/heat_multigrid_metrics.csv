@@ -1,0 +1,3 @@
+method,work_unit,nx,ny,unknowns,stopping_rule,tolerance,status,iterations,final_absolute_max_residual,final_relative_residual_l2,median_elapsed_seconds,total_work_fge,timing_repetitions,max_temperature_difference
+gauss_seidel,GS sweep,65,65,3969,relative_l2_residual,1e-08,converged,4843,0.0003465042245807126,9.989378569417309e-09,54.511530519999724,9687.0,3,2.8024898114153984e-05
+multigrid,V-cycle,65,65,3969,relative_l2_residual,1e-08,converged,12,0.0003395869543965091,2.4195310560050216e-09,0.8080285099999855,111.33408919123205,3,2.8024898114153984e-05

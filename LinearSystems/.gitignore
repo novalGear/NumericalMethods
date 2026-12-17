@@ -1,0 +1,6 @@
+# Keep the compact data behind the published report and figures.
+!/results/slau_metrics.csv
+!/results/slau_history.csv
+!/results/slau_sor_scan.csv
+!/results/slau_solution.csv
+!/results/matrix_diagnostics.json

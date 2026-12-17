@@ -9,7 +9,8 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
-from ._measure import BASIN_LIMIT, BENCHMARK_GOAL, METHOD_LABELS
+from ..model import SolverStatus
+from ._measure import BASIN_LIMIT, BENCHMARK_GOAL, BRACKET_TOL, METHOD_LABELS, bracket_budget
 
 COLORS = ("tab:blue", "tab:orange", "tab:green", "tab:purple", "tab:red")
 METHOD_COLORS = dict(zip(METHOD_LABELS, COLORS))
@@ -97,6 +98,28 @@ def convergence(problem, traces):
     return fig
 
 
+def system_errors(problem, traces):
+    root_ids = list(dict.fromkeys(root for root, _ in traces))
+    fig = Figure(figsize=(5.4 * len(root_ids), 3.9), layout="constrained")
+    fig.suptitle(f"{problem.id.upper()} — Bisection and fixed-point error")
+    panels = fig.subplots(1, len(root_ids), sharey=True, squeeze=False)[0]
+    for root, ax in zip(root_ids, panels):
+        for method in ("bisection", "fixed_point"):
+            rows = traces[root, method]
+            steps = [row["iteration"] for row in rows]
+            color = METHOD_COLORS[method]
+            ax.semilogy(steps, [row["error"] or nan for row in rows], ".-",
+                        color=color, label=METHOD_LABELS[method])
+            if method == "bisection":
+                ax.semilogy(steps, [row["error_bound"] or nan for row in rows], "--",
+                            color=color, label="Bisection bound")
+        ax.set(title=root, xlabel="Iteration $k$")
+        ax.grid(alpha=0.2)
+    panels[0].set_ylabel(r"Reference error $\|z_k-z_*\|_\infty$")
+    panels[0].legend(fontsize=8)
+    return fig
+
+
 def tolerance(problem, sweeps):
     root_ids = list(dict.fromkeys(root for root, _ in sweeps))
     fig, panels = figure(f"{problem.id.upper()} — Iterations to first true error ≤ tolerance",
@@ -179,37 +202,84 @@ def divergence(groups):
     return fig
 
 
-def summary_figures(order, brackets, benchmark):
-    """Plots for the three aggregate comparisons across problems."""
-    fig, panels = figure("Filtered convergence order — median and sample range", 1, 1, (10, 4))
+def _convergence_order(order):
+    fig, panels = figure("Filtered order: median and sample range, or individual sample ($n=1$)",
+                         1, 1, (8.5, 4.1))
     ax = panels[0, 0]
-    for i, row in enumerate(order):
+    cases = list(dict.fromkeys(f"{r['problem'].upper()}/{r['root']}" for r in order))
+    styles = dict(zip(list(METHOD_LABELS)[:4], zip((-.3, -.1, .1, .3), ("o", "s", "D", "^"))))
+    for row in order:
+        method = row["method"]
+        offset, marker = styles[method]
+        x = cases.index(f"{row['problem'].upper()}/{row['root']}") + offset
+        color = METHOD_COLORS[method]
         value = row["median_order"]
         if value is not None:
-            ax.errorbar(i, value, yerr=[[value - row["min_order"]], [row["max_order"] - value]],
-                        color=METHOD_COLORS[row["method"]], fmt="o", capsize=3)
+            ax.errorbar(x, value, yerr=[[value - row["min_order"]], [row["max_order"] - value]],
+                        color=color, fmt=marker, capsize=3)
+        elif row["accepted"] == 1:
+            # With one accepted sample, min_order is its value, not a median.
+            value = row["min_order"]
+            ax.plot(x, value, marker, color=color, mfc="white")
+            ax.annotate("$n=1$", (x, value), xytext=(0, 7), textcoords="offset points",
+                        ha="center", fontsize=8)
         else:
-            ax.text(i, 0.75, f"n={row['accepted']}", ha="center", fontsize=7)
-    ax.set_xticks(range(len(order)), [f"{r['problem']}/{r['root']}\n{METHOD_LABELS[r['method']]}"
-                                     + (" (2-step)" if r["stride"] == 2 else "")
-                                     for r in order], rotation=65, fontsize=7)
+            ax.text(x, 0.03, "$n=0$", transform=ax.get_xaxis_transform(), ha="center", fontsize=8)
+    ax.set_xticks(range(len(cases)), cases)
     ax.axhline(1, ls=":", color="0.5")
     ax.axhline(2, ls=":", color="0.5")
     ax.set(ylabel="Observed order")
-    yield "convergence_order", fig
+    ax.margins(y=0.15)
+    handles = [Line2D([], [], marker=marker, color=METHOD_COLORS[method], ls="",
+                      markerfacecolor="white" if method == "newton" else METHOD_COLORS[method],
+                      label=METHOD_LABELS[method] + (" (systems: stride 2)" if method == "fixed_point" else ""))
+               for method, (_, marker) in styles.items()]
+    fig.legend(handles=handles, loc="outside lower center", ncols=4, fontsize=9)
+    return fig
 
-    fig, panels = figure("Bisection — bracket width and steps to stop", 1, 1, (7, 4.4))
+
+def _bisection_intervals(brackets):
+    exponent = int(np.log10(BRACKET_TOL))
+    fig, panels = figure(rf"Bisection — bracket width and steps to stop ($\varepsilon=10^{{{exponent}}}$)",
+                         1, 1, (7, 4.4))
     ax = panels[0, 0]
-    scenarios = defaultdict(list)
+    outcomes = defaultdict(list)
+    widths = []
     for r in brackets:
-        scenarios[r["scenario"]].append(r)
-    for name, rows in scenarios.items():
-        ax.scatter([r["b"] - r["a"] for r in rows], [r["iterations"] for r in rows],
-                   label=name.replace("_", " "), marker="x" if name.startswith("same_sign") else "o")
-    ax.set(xscale="log", xlabel="Starting width", ylabel="Iterations (0 for rejected brackets)")
+        width = r["b"] - r["a"]
+        widths.append(width)
+        if r["status"] == SolverStatus.INVALID_BRACKET:
+            outcome = "Rejected bracket", "x", "tab:red"
+        elif r["status"] != SolverStatus.CONVERGED:
+            outcome = "Other non-success", "+", "tab:purple"
+        elif r["final_bound"] == 0:
+            outcome = "Exact zero of float residual", "D", "tab:green"
+        elif r["scenario"] == "wide":
+            outcome = "Wide bracket", "s", "tab:orange"
+        else:
+            outcome = "Working bracket", "o", "tab:blue"
+        outcomes[outcome].append((width, r["iterations"]))
+
+    # The integer budget increases at widths eps * 2**k, starting at k=1.
+    lo, hi = min(widths) / 1.1, max(widths) * 1.1
+    thresholds = (BRACKET_TOL * 2**k for k in range(1, bracket_budget(0, hi, BRACKET_TOL)))
+    edges = [lo, *(w for w in thresholds if lo < w < hi), hi]
+    budgets = [bracket_budget(0, (a + b) / 2, BRACKET_TOL) for a, b in zip(edges, edges[1:])]
+    ax.stairs(budgets, edges, baseline=None, color="0.25", ls="--",
+              label=r"Theory: $\max(1,\lceil\log_2((b-a)/\varepsilon)\rceil)$")
+    for (label, marker, color), points in outcomes.items():
+        x, y = zip(*points)
+        ax.scatter(x, y, label=label, marker=marker, color=color, zorder=3)
+    ax.set(xscale="log", xlabel="Starting width $b-a$", ylabel="Midpoint evaluations (steps)")
     ax.grid(alpha=0.2)
-    ax.legend(fontsize=8)
-    yield "bisection_intervals", fig
+    ax.legend(loc="center right", fontsize=8)
+    return fig
+
+
+def summary_figures(order, brackets, benchmark):
+    """Plots for the three aggregate comparisons across problems."""
+    yield "convergence_order", _convergence_order(order)
+    yield "bisection_intervals", _bisection_intervals(brackets)
 
     fig, panels = figure(f"Solver timing to first error ≤ {BENCHMARK_GOAL:.0e} — median and IQR",
                           1, 1, (8, 4.4))

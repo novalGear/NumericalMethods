@@ -10,8 +10,19 @@ Differentiation/plots/*.pdf
 LinearSystems/results/*
 !LinearSystems/results/*.png
 
-HeatEquation/results/*
-!HeatEquation/results/*.png
+# Keep HeatEquation figures and compact summaries; regenerate traces and fields.
+/HeatEquation/results/*
+!/HeatEquation/results/*.png
+!/HeatEquation/results/heat_methods.csv
+!/HeatEquation/results/heat_sor_scan.csv
+!/HeatEquation/results/heat_grid_convergence.csv
+!/HeatEquation/results/heat_smooth_verification.csv
+!/HeatEquation/results/heat_solver_scaling.csv
+!/HeatEquation/results/heat_cg_pcg_metrics.csv
+!/HeatEquation/results/heat_multigrid_metrics.csv
+!/HeatEquation/results/heat_multigrid_timings.csv
+!/HeatEquation/results/heat_all_solver_metrics.csv
+!/HeatEquation/results/heat_all_solver_timings.csv
 
 .venv/
 __pycache__/
@@ -25,8 +36,27 @@ tests/*
 !/tests/test_nonlinear_equations.py
 !/tests/test_nonlinear_solvers.py
 
-# Keep generated nonlinear results local, except for an optional integration summary.
+# Keep only nonlinear report snapshots; full traces and PDF figures are regenerated.
 /NonLinearEq/results/*
 !/NonLinearEq/results/tables/
 /NonLinearEq/results/tables/*
 !/NonLinearEq/results/tables/integration_metrics.csv
+!/NonLinearEq/results/tables/roots.csv
+!/NonLinearEq/results/tables/bisection_intervals.csv
+!/NonLinearEq/results/tables/convergence_order_summary.csv
+!/NonLinearEq/results/tables/tolerance.csv
+!/NonLinearEq/results/tables/benchmark.csv
+!/NonLinearEq/results/figures/
+/NonLinearEq/results/figures/*
+!/NonLinearEq/results/figures/isolation_p2.png
+!/NonLinearEq/results/figures/isolation_p4.png
+!/NonLinearEq/results/figures/convergence_p3.png
+!/NonLinearEq/results/figures/system_errors_p3.png
+!/NonLinearEq/results/figures/system_errors_p4.png
+!/NonLinearEq/results/figures/convergence_order.png
+!/NonLinearEq/results/figures/bisection_intervals.png
+!/NonLinearEq/results/figures/tolerance_p4.png
+!/NonLinearEq/results/figures/basins_p4.png
+/NonLinearEq/report/report.aux
+/NonLinearEq/report/report.log
+/NonLinearEq/report/report.pdf

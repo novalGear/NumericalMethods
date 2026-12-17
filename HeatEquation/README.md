@@ -1,350 +1,180 @@
 # Two-Dimensional Steady Heat Equation
 
-This package solves the steady heat equation on a uniform rectangular grid
-with independent Dirichlet data on all four sides. Jacobi, Gauss-Seidel, SOR,
-matrix-free Conjugate Gradient (CG), matrix-free Jacobi-preconditioned CG
-(PCG), and matrix-free BiCGSTAB are implemented directly; no library PDE
-solver is used.
+This experiment solves steady heat conduction on a rectangle with prescribed wall temperatures. It uses a conservative, matrix-free five-point stencil and compares stationary sweeps, Krylov methods, and geometric multigrid. A smooth exact solution verifies spatial accuracy separately from the solver benchmarks.
 
-## Run
+## Model and discretization
 
-```bash
-python -m pip install -r HeatEquation/requirements.txt
-python -m HeatEquation.main
-```
+On $[0,L_x]\times[0,L_y]$, solve $-\nabla\cdot(k\nabla T)=0$ with Dirichlet data $T=g$. The ordinary case uses $L_x=2$, $L_y=1$, $k=1$, and left/right/bottom/top temperatures $0/100/20/60$. Lengths and temperatures are in model units (no physical unit system is specified). On an $n_x\times n_y$ nodal grid, $h_x=L_x/(n_x-1)$, $h_y=L_y/(n_y-1)$ and $N=(n_x-2)(n_y-2)$ is the number of interior unknowns. Arrays have shape `(ny, nx)` and rows run from bottom to top. Each corner averages its two side values for display; corners are not direct neighbors of an interior node.
 
-Use `python -m HeatEquation.main --help` for domain, grid, boundary,
-stopping, SOR, and output options. Defaults use an `11 x 9` ordinary grid,
-ten SOR values, three ordinary nested-grid levels, a five-level smooth exact
-verification, and a four-grid solver-scaling study.
+Heat flux is $\mathbf q=-k\nabla T$. Balancing the four face fluxes and approximating normal gradients by two-node differences gives, at an interior node $P$,
 
-The separate heterogeneous-material experiment is opt-in. This command runs
-the legacy workflow unchanged and additionally creates all CG-vs-PCG artifacts:
+$$
+\sum_{Q\in\{W,E,S,N\}} w_{PQ}(T_P-T_Q)=0,\qquad
+w_{PQ}=\frac{k_{PQ}}{h_d^2},\quad d=x\text{ for }W,E,\quad d=y\text{ for }S,N.
+$$
 
-```bash
-./.venv/bin/python -m HeatEquation.main --cg-pcg-experiment \
-  --cg-pcg-grid 17x9 --cg-pcg-gamma 1 --cg-pcg-gamma 10 \
-  --cg-pcg-gamma 100 --cg-pcg-gamma 1000
-```
+For constant $k$, this is $k(2T_P-T_W-T_E)/h_x^2+k(2T_P-T_S-T_N)/h_y^2$. For variable $k$, the two half-distances across a face contribute resistances in series, giving $k_{PQ}=[(1/k_P+1/k_Q)/2]^{-1}$. A shared face weight gives equal and opposite fluxes to adjacent nodes. In smooth material, expanding the divergence adds $-\nabla k\cdot\nabla T$ to $-k\Delta T$; at a jump the divergence form enforces normal flux continuity instead.
 
-Both `--cg-pcg-grid NXxNY` and `--cg-pcg-gamma VALUE` are repeatable. Without
-the opt-in flag, the legacy interfaces and output files remain available.
+In $Au=b$, all four weights contribute to $A_{PP}$; interior neighbors give entries $-w_{PQ}$ and fixed neighbors add $w_{PQ}g_Q$ to $b_P$. For a vector $v$ extended by zero to the boundary,
 
-## Неоднородная теплопроводность
+$$
+v^TAv=\sum_{\{P,Q\}\text{ interior edge}}w_{PQ}(v_P-v_Q)^2
+      +\sum_{P\text{ interior},\ Q\text{ boundary neighbor}}w_{PQ}v_P^2.
+$$
 
-The physical model is
-`-div(k(x,y) grad T) = 0`, with positive thermal conductivity `k`. The heat
-flux is `q = -k grad T`: the same temperature gradient therefore produces a
-different flux in different materials, while normal flux is conserved across
-a material interface. This is not generally the equation `-k Delta T = 0`;
-expanding the divergence in a smooth material also gives a
-`-grad(k) dot grad(T)` term, and at a discontinuous interface the divergence
-form supplies the correct flux matching condition.
+The first sum counts each edge once. Shared weights give symmetry, and zero energy forces every connected interior value to equal its boundary value of zero. Thus $A$ is symmetric positive definite (SPD) for positive face weights.
 
-`HeatProblem` accepts either a positive scalar conductivity or a callable
-`conductivity(x, y)`. The callable is sampled once at every grid node during
-problem construction. Sampled values must be positive and finite.
+[`model.py`](model.py) validates inputs and samples positive scalar or callable conductivity. [`discrete_problem.py`](discrete_problem.py) owns boundary assembly, stencil application, and residual evaluation. [`solvers.py`](solvers.py) evolves a private field and returns a read-only result and scalar history. [`experiments.py`](experiments.py) and [`convergence.py`](convergence.py) choose inputs and collect measurements; [`serialization.py`](serialization.py) and [`plotting.py`](plotting.py) consume those results via the [`main.py`](main.py) CLI.
 
-## Дискретизация
+## Iterations and error measures
 
-The matrix-free conservative five-point stencil evaluates face fluxes. A face
-between nodal conductivities `k_P` and `k_Q` uses the harmonic mean
-`2 k_P k_Q / (k_P + k_Q)`, implemented in an overflow-resistant form. This is
-the series resistance of the two half-cells and gives one shared face weight
-to both neighboring equations. Dirichlet boundary neighbors retain their
-diagonal contribution and contribute to the right-hand side.
+- **Jacobi, Gauss–Seidel (GS), successive over-relaxation (SOR):** the local equilibrium is $u_i^*=(b_i-\sum_{j\ne i}A_{ij}u_j)/A_{ii}$. Jacobi takes all values from the previous sweep and replaces $u_i$ by $u_i^*$. GS uses the latest values in row-major order; SOR uses the same ordering and sets $u_i\leftarrow u_i+\omega(u_i^*-u_i)$. Here Jacobi's error matrix has nonnegative entries, row sums at most one, and a path from every row to a row with boundary leakage, so its spectral radius is below one. SPD suffices for GS and for SOR with $0<\omega<2$.
+- **Conjugate gradient (CG) and Jacobi-preconditioned CG (PCG):** given a fixed SPD preconditioner $M$, start with $p_0=z_0$, where $z_j=M^{-1}r_j$. Use $\rho_j=r_j^Tz_j$, $\alpha_j=\rho_j/(p_j^TAp_j)$, $u_{j+1}=u_j+\alpha_jp_j$, $r_{j+1}=r_j-\alpha_jAp_j$, and $p_{j+1}=z_{j+1}+(\rho_{j+1}/\rho_j)p_j$. CG takes $M=I$; PCG takes $M=D=\operatorname{diag}(A)$ and divides elementwise. In exact arithmetic the energy-norm error is bounded by $2[(\sqrt\kappa-1)/(\sqrt\kappa+1)]^j$ times its initial value, with $\kappa=\kappa_2(M^{-1/2}AM^{-1/2})$. This is an upper bound, not an iteration prediction.
+- **BiCGSTAB (biconjugate gradient stabilized):** with fixed shadow vector $\hat r=r_0$, start with $p=r_0$. For later steps set $p\leftarrow r+(\rho/\rho_{\rm old})(\alpha_{\rm old}/\eta_{\rm old})(p-\eta_{\rm old}v)$, where $\rho=\hat r^Tr$. Set $v=Ap$, $\alpha=\rho/(\hat r^Tv)$, and $s=r-\alpha v$. If the intermediate iterate $u+\alpha p$ has not passed the stop test, use $t=As$, $\eta=t^Ts/(t^Tt)$, $u\leftarrow u+\alpha p+\eta s$ and $r\leftarrow s-\eta t$. It can handle nonsymmetric systems, but small denominators can cause breakdown. A full step uses two operator products before counting the true-residual checks.
 
-Positive face weights make the interior matrix symmetric positive definite:
-off-diagonal entries across a shared face agree, and the associated energy is
-a positive weighted sum of squared temperature differences. The public
-operator remains matrix-free in all solvers.
+The stop tests use the **true** interior residual $r_j=b-Au_j$, recomputed from the field even when a Krylov recurrence maintains its own residual. The legacy absolute test is $\|r_j\|_\infty\le\mathrm{tol}$; the relative test is $\|r_j\|_2/\|r_0\|_2\le\mathrm{tol}$, with zero ratio for an exact initial field. Histories include step zero. Update size $\|u_j-u_{j-1}\|_\infty$ and its ratio to the current field max norm (floored at machine epsilon) are diagnostics. `max_iter` means the step limit was reached; `nonfinite` and `breakdown` are separate failure statuses.
 
-## PCG
+For the exact discrete solution $u_h$, $u_h-u_j=A^{-1}r_j$; for example $\|u_h-u_j\|_2\le\|r_j\|_2/\lambda_{\min}(A)$. This algebraic error is distinct from $u_h-T|_h$, the discretization error. A small relative residual does not fix a common temperature-error tolerance across grids or contrasts.
 
-`solve_pcg` uses the Jacobi preconditioner `M = diag(A)` assembled from local
-face conductances. Applying `M^-1` is elementwise division, not a dense inverse.
-PCG is CG on the symmetric SPD system `M^-1/2 A M^-1/2`. Stopping and plots use
-the true unpreconditioned residual `b - A T`, specifically
-`||r_k||_2 / ||r_0||_2`, so CG and PCG have the same scientific criterion.
+## Ordinary problem: field, solvers, and SOR scan
 
-## Эксперимент CG vs PCG
+The [base comparison](results/heat_methods.csv) uses $11\times9$ nodes ($h_x=0.2$, $h_y=0.125$), fixed walls, and an interior constant equal to the arithmetic mean of the distinct boundary nodes, counting each averaged corner once ($44.444\ldots$). Every study below uses this same initialization **rule** with its own boundary samples. All five runs converged with the absolute max residual test at $10^{-8}$ (limit 100,000), and their largest pairwise field difference was $1.48\times10^{-9}$ temperature units.
 
-`run_cg_pcg_study` uses a fixed `2 x 1` rectangle, a nominal vertical interface
-at `x=1`, conductivity `1` at nodes with `x < 1` and `gamma` at nodes with
-`x >= 1`, and fixed wall temperatures. Because conductivity is node-sampled,
-the discrete transition face is the midpoint between the last left-material
-node and the first right-material node. Its distance from nominal `x=1` is at
-most `hx/2`; both coordinates are recorded per grid rather than claiming that
-the discrete face is exactly at `x=1` on every grid. For `gamma=1` the material
-is homogeneous, but the same geometry metadata is retained.
+| Method | Sweeps or Krylov steps | Final $\lVert r\rVert_\infty$ (model units) | Wall time (s) |
+|---|---:|---:|---:|
+| Jacobi | 314 | 9.791e-9 | 0.0204 |
+| GS | 162 | 9.092e-9 | 0.0373 |
+| SOR ($\omega=1.7$) | 78 | 9.530e-9 | 0.0184 |
+| CG | 37 | 2.424e-9 | 0.0048 |
+| BiCGSTAB | 26 | 8.931e-9 | 0.0062 |
 
-Defaults are `gamma = 1, 10, 100, 1000`. Each `(grid, gamma)` case constructs
-one problem and one shared initial field. Conductivity sampling, problem
-construction, initial-field creation, and optional spectral diagnostics are
-outside timing; each timed solver call includes its own `DiscreteHeatSystem`
-assembly. Solvers copy the common initial array.
+![SOR temperature on the 11 by 9 grid, with the hottest wall at the right](results/heat_field.png)
 
-For at most 225 interior unknowns, the study constructs a dense matrix only by
-calling the public matrix-free system, verifies symmetry and positive
-definiteness, and estimates `kappa(A)` and
-`kappa(D^-1/2 A D^-1/2)` with `numpy.linalg.eigvalsh`. The inverse diagonal is
-obtained through the system's preconditioner behavior. Larger cases store
-`None` for both estimates. A small system can also have a spectrum that is
-numerically unresolved at extreme contrast: if `eigvalsh` fails or finite
-precision cannot establish positive eigenvalues, both optional estimates are
-stored as `None` and the CG/PCG runs still proceed.
+The [isotherms](results/heat_contours.png) and [sections](results/heat_sections.png) show the same SOR field, including the corner averages on the outer sections. The [residual histories](results/heat_residual_all.png) show the relative $L_2$ diagnostic even though the stop test here is absolute. Jacobi's array-wide NumPy updates cost less per sweep than GS's sequential Python updates on this machine. BiCGSTAB takes fewer steps than CG but has more operator and diagnostic work per full step.
 
-Dedicated CSV files retain statuses, iteration counts, runtimes, final true
-residual metrics, and complete true-residual histories. Dedicated NPZ and PNG
-files contain material and temperature fields, histories, scaling plots, and
-temperature differences. Failed runs remain explicitly marked and are not
-treated as converged measurements. The observed iteration counts, condition
-estimates, and runtimes must be interpreted together: diagonal scaling need
-not help every material arrangement, and fewer iterations do not imply a
-proportional runtime reduction because PCG performs additional work.
+![SOR scan: the lowest measured sweep count occurs at omega 1.5](results/heat_sor_scan.png)
 
-An illustrative `17 x 9` run with relative-L2 tolerance `1e-8` produced:
+The [scan](results/heat_sor_scan.csv) restarts from the same field for each $\omega=1.0,1.1,\ldots,1.9$, with the same absolute stop test and limit. All points converged; $1.5$ took 43 sweeps versus 78 at $1.7$. This is a minimum on the sampled set for this problem, not an optimum over $(0,2)$.
 
-| gamma | CG iterations | PCG iterations | kappa(A) | kappa(preconditioned) | CG time, s | PCG time, s |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 37 | 37 | 40.96 | 40.96 | 0.0070 | 0.0065 |
-| 10 | 73 | 36 | 246.80 | 38.36 | 0.0104 | 0.0057 |
-| 100 | 123 | 36 | 2380.93 | 37.34 | 0.0201 | 0.0067 |
-| 1000 | 158 | 36 | 23729.26 | 37.23 | 0.0228 | 0.0065 |
+## Spatial accuracy: nested grids and a smooth reference
 
-These timings are single-run measurements and are non-universal; machine load,
-grid size, assembly cost, and implementation details affect them. The maximum
-CG/PCG field difference ranged from `0` to `6.10223547106159e-05`. A common
-residual tolerance does not impose a common solution-error bound independent of
-conditioning, so the larger discrepancy at high contrast is consistent with
-the increasingly ill-conditioned original system and is not assigned a
-universal pass/fail threshold.
+For $h=\max(h_x,h_y)$ the [ordinary study](results/heat_grid_convergence.csv) halves both spacings, independently solving by SOR ($\omega=1.7$, absolute tolerance $10^{-9}$, limit 200,000). It compares $E(h)=\|u_h^{\rm computed}-u_{h/2}^{\rm computed}|_h\|_\infty$, using coincident nodes (`[::2, ::2]`); no exact reference is assumed. The CSV lists `ny,nx` in array order; this report uses $n_x\times n_y$.
 
-In the measured temperature maps, the high-conductivity right material tends
-toward a smaller temperature gradient and a more uniform temperature. Flux
-continuity across the interface shifts more of the gradient into the
-low-conductivity material. This is the expected qualitative tendency for this
-geometry and boundary data, not a claim that every heterogeneous arrangement
-has the same profile.
+| Grid | $h$ (length units) | $E(h)$ (temperature units) | $\log_2(E(h)/E(h/2))$ |
+|---|---:|---:|---:|
+| 11 × 9 | 0.20 | 0.980316 | −0.02246 |
+| 21 × 17 | 0.10 | 0.995701 | — |
+| 41 × 33 | 0.05 | — | — |
 
-## Public Model
+The [two grid differences](results/heat_grid_convergence.png) yield a [single order estimate](results/heat_grid_order.png), which does not establish a trend. Adjacent walls prescribe different values at each corner; averaging an individual corner node does not remove the incompatible one-sided limits. The max-norm difference can remain large near corners as the grid is refined.
 
-`HeatProblem` contains physical dimensions, grid dimensions, boundary data,
-and conductivity. `StoppingCriteria` independently controls tolerance, iteration
-limit, and a validated `StoppingRule`. The default rule is
-`absolute_max_residual`, preserving the original CLI behavior. Experiments may
-instead select `relative_l2_residual`. Models are frozen and validated. Side
-values may be constants or one-coordinate callables.
+In the [smooth verification](results/heat_smooth_verification.csv), $T=e^x\cos y$ is harmonic on the unit square with $k=1$. The walls are exact traces of $T$, and CG uses an absolute max residual of at most $3\times10^{-10}$ (limit 100,000). Taylor expansion for a smooth field gives directional truncation terms $-k h_x^2T_{xxxx}/12$ and $-k h_y^2T_{yyyy}/12$ in the full stencil, with fourth-order remainders for bounded sixth derivatives. With exact boundary traces, discrete max-norm stability gives second-order global discretization error: the nonnegative barrier $x(1-x)/2$ satisfies $-\Delta_h[x(1-x)/2]=1$ exactly and bounds the zero-boundary error by the discrete maximum principle. The same bound puts algebraic error below $3.75\times10^{-11}$ here in exact arithmetic using the residual target. The table measures max error over nodes against the analytic field, including remaining solve error.
 
-Fields have shape `(ny, nx)`, with rows corresponding to `y`. Rectangular
-cells with `hx != hy` use the weighted five-point stencil. Each corner is the
-overflow-safe average of its two adjacent side values.
+| Grid | $h$ (length units) | Exact max error (temperature units) | $\log_2(e(h)/e(h/2))$ |
+|---|---:|---:|---:|
+| 5 × 5 | 1/4 | 1.060e-3 | 1.939 |
+| 9 × 9 | 1/8 | 2.764e-4 | 1.966 |
+| 17 × 17 | 1/16 | 7.071e-5 | 1.994 |
+| 33 × 33 | 1/32 | 1.775e-5 | 1.998 |
+| 65 × 65 | 1/64 | 4.442e-6 | — |
 
-The numerical solvers return immutable `SolverResult` objects with a
-`SolverStatus` of `converged`, `max_iter`, `nonfinite`, or `breakdown`. They do
-not measure time. `compare_methods` and `scan_sor` own timing through
-experiment-level records. Method comparison rejects incomplete runs; an SOR scan retains
-status-marked scalar points, excludes failed runs from best-omega selection,
-and does not retain every solver history.
+![Smooth exact error vs spacing with a second-order reference slope](results/heat_smooth_exact_error.png)
 
-History starts at iteration zero. Its initial delta and relative delta are
-`None`. The `relative_residual_l2` diagnostic is the true interior PDE
-residual norm `||r_k||_2 / ||r_0||_2`; it starts at one, or zero for an exact
-initial field. Every solver uses the selected shared stopping rule; changing
-the rule does not change the diagnostics. Final fields are defensively copied
-and read-only, histories contain no field snapshots, and boundary cells are
-never updated.
+The [order plot](results/heat_smooth_exact_order.png) shows the estimates approaching two. The slope reference in the error plot describes a rate, not an error bound.
 
-`solve_cg`, `solve_pcg`, and `solve_bicgstab` solve the interior Dirichlet
-system using the conservative diffusion operator. Their operator is matrix-free and supports
-unequal grid spacing. All three report true PDE residuals and explicit numerical
-breakdown or nonfinite statuses.
+## Solver scaling on smooth grids
 
-## Geometric Multigrid
+The [scaling series](results/heat_solver_scaling.csv) uses the same smooth domain, boundary traces, and initialization, on $5^2,9^2,17^2,33^2$ nodes with relative $L_2$ tolerance $10^{-8}$, limit 100,000, and fixed SOR $\omega=1.7$. All runs converged. The largest grid ($N=961$) took 2,027 Jacobi, 1,200 GS, and 228 SOR sweeps versus 94 CG and 80 BiCGSTAB steps. The respective single-run times were 0.154, 3.369, 0.681, 0.0126, and 0.0236 s.
 
-`solve_multigrid` implements a correction-form geometric V-cycle for the
-constant-conductivity problem. The public field still includes physical
-Dirichlet nodes, but the hierarchy stores only interior unknowns. Consequently,
-physical boundaries cannot be mutated by recursion and correction boundaries
-are zero by construction.
+![Measured sweep or Krylov step counts vs number of interior unknowns](results/heat_iterations_vs_unknowns.png)
+![Measured solver times in seconds vs number of interior unknowns](results/heat_runtime_vs_unknowns.png)
 
-At each noncoarsest level, one V-cycle applies configurable lexicographic
-Gauss-Seidel pre-smoothing, computes the algebraic residual `r = f - A*x`,
-restricts it by two-dimensional full weighting, recursively solves for a
-coarse correction, prolongs that correction by bilinear interpolation, adds it,
-and applies post-smoothing. The default is two pre-sweeps and two post-sweeps.
-The `3 x 3` coarsest grid has one interior unknown and is solved exactly. One
-reported multigrid iteration means one complete V-cycle; stopping always uses a
-fresh true fine-grid residual.
+For the standard constant-coefficient 2D grid at fixed aspect ratio, $h\asymp N^{-1/2}$. The usual work model for fixed error reduction gives $O(N)$ sweeps for Jacobi, GS and fixed-$\omega$ SOR, $O(\sqrt N)$ for grid-optimally tuned SOR and as an upper bound for CG (since $\kappa_2(A)=O(N)$), and $O(1)$ multigrid cycles if convergence is grid-independent. A sweep, Krylov step, or geometrically coarsened V-cycle uses $O(N)$ stencil/vector work, with different constants. These are conditional estimates, not fits to these four grids or guarantees for other materials or residual tolerances. Wall times include stencil setup, solver initialization and diagnostics, and reflect vectorization and interpreter overhead as well as iteration counts.
 
-The correction equation is `A_H e_H = R r_h`, followed by
-`x_h <- x_h + P e_H`. Full weighting assigns coefficients `4/16` to the
-coincident center, `2/16` to each axial neighbor, and `1/16` to each diagonal
-neighbor. Prolongation injects coincident coarse nodes, averages two coarse
-values at edge midpoints, and averages four values at cell centers.
-Every coarse operator is a rediscretization of the same constant-coefficient
-negative Laplacian on the coarser regular grid; this implementation does not
-form a Galerkin `R A P` operator.
+## Two materials: CG versus PCG
 
-```text
-V(level, x, f):
-    if level is 3 x 3: solve its one interior unknown exactly; return
-    apply pre-smoothing GS sweeps to A*x = f
-    r = f - A*x
-    e_H = zeros; V(coarse, e_H, full_weight(r))
-    x = x + bilinear(e_H)
-    apply post-smoothing GS sweeps to A*x = f
-```
+The [contrast study](results/heat_cg_pcg_metrics.csv) uses the ordinary domain and walls on $17\times9$ nodes ($N=105$, $h_x=h_y=0.125$), with $k=1$ at $x<1$ and $k=\gamma$ at $x\ge1$. The transition is represented by the face halfway between the bracketing nodes, at $x=0.9375$ here. Because the nominal interface is between those nodes or coincides with the right one, the displacement is at most $h_x/2$ for this construction. For $\gamma=1$ there is no material jump. CG and PCG start from the same field, with relative $L_2$ tolerance $10^{-8}$ and limit 100,000. Each time is one solver call including stencil assembly, excluding sampling, common initial-field construction, and spectral diagnostics. For $N\le225$ the study can build a dense diagnostic matrix by applying the stencil to basis vectors and estimate both spectral condition numbers; larger or spectrally unresolved cases omit them.
 
-The first implementation deliberately accepts only equal nested dimensions
-`nx = ny = 2^m + 1` and spatially constant conductivity. Rectangular physical
-domains remain supported, so `lx != ly` and `hx != hy` are valid. Unequal node
-counts, semi-coarsening, variable-conductivity coarse operators, and Galerkin
-operators are explicit future extensions rather than silently approximated
-features.
+| $\gamma$ | $\kappa_2(A)$ | $\kappa_2(D^{-1/2}AD^{-1/2})$ | Steps CG / PCG | Time CG / PCG (ms) | $\lVert T_{\rm CG}-T_{\rm PCG}\rVert_\infty$ (temperature units) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 40.96 | 40.96 | 37 / 37 | 4.36 / 4.37 | 0 |
+| 10 | 246.80 | 40.15 | 73 / 36 | 8.06 / 4.14 | 1.418e-6 |
+| 100 | 2380.93 | 39.66 | 123 / 36 | 13.29 / 4.36 | 5.556e-6 |
+| 1000 | 23729.26 | 39.60 | 158 / 36 | 16.62 / 4.16 | 6.102e-5 |
 
-The GS-versus-multigrid experiment is opt-in:
+![True CG and PCG residual histories for four conductivity contrasts](results/heat_cg_pcg_residuals_nx17_ny9.png)
+![Temperatures and materials at contrasts 1 and 1000, and their signed temperature difference](results/heat_cg_pcg_maps_nx17_ny9.png)
 
-```bash
-./.venv/bin/python -m HeatEquation.main --multigrid-study \
-  --mg-grid 65x65 --mg-pre-sweeps 2 --mg-post-sweeps 2 \
-  --mg-repetitions 3 --tolerance 1e-8
-```
+All runs reached the shared residual target. At constant $k$, $D$ is a scalar multiple of the identity, so preconditioning does not change $\kappa_2$. At higher contrast the diagonal scaling reduces both the [measured step count](results/heat_cg_pcg_iterations.png) and the [time](results/heat_cg_pcg_runtime.png) in this geometry; it need not do so for other coefficient fields. The signed map compares two **material cases**. The strongest temperature change from the material contrast is near the interface; the imposed top and bottom temperatures still force variation in both materials. Continuity constrains the flux, so a larger conductivity requires a smaller normal gradient for the same normal flux.
 
-Benchmark mode runs both solvers independently to the same relative-L2
-tolerance and reports the median total solver time, including hierarchy setup,
-over the requested repetitions. A separate fixed-step diagnostic executes 80
-GS sweeps and 80 V-cycles and retains true residual fields only at steps
-`5, 10, 20, 40, 80`; it does not duplicate an early converged field under later
-labels.
+## Geometric multigrid and the seven-solver benchmark
 
-Residual heatmaps always share one zero-centered scale across both methods and
-all checkpoints. A linear scale is used unless the nonzero residual dynamic
-range exceeds `1e4`; then all panels use one symmetric-log normalization with
-`linthresh = max(smallest_nonzero, largest_absolute * 1e-12)`.
+[`multigrid.py`](multigrid.py) implements a correction V-cycle. Forward GS pre-sweeps damp oscillatory error. With $r_h=b_h-A_hu_h$, the coarse correction solves $A_He_H=Rr_h$ with homogeneous Dirichlet data, so adding $Pe_H$ leaves the physical walls unchanged. Full weighting uses coefficients $4/16$ at the center, $2/16$ at each axial neighbor and $1/16$ at each diagonal neighbor. Bilinear prolongation injects coincident nodes and averages neighbors at intervening nodes. Forward GS post-sweeps damp error introduced by interpolation. The $3\times3$ base grid solves its one interior equation exactly. Coarse stencils are rediscretized, not formed as Galerkin products $RA_hP$.
 
-Work-normalized curves use estimated fine-grid equivalents (FGE). One work unit
-is charged per interior GS update, residual stencil evaluation, restriction
-output, prolongation/correction output, or scalar coarse solve. Cumulative work
-is divided by the number of fine-grid interior unknowns. Setup is included in
-wall-clock timing but not in stencil work, and one V-cycle is never presented as
-equivalent to one GS sweep.
+This hierarchy requires constant conductivity and equal node counts $n_x=n_y=2^m+1$; the physical rectangle can still have $h_x\ne h_y$. The dedicated MG CLI experiment also requires more than 1,000 interior nodes, and the all-solver CLI benchmark fixes the grid at $65\times65$. Forward GS on both sides does not guarantee a symmetric positive definite V-cycle, so this cycle must not be used directly as a PCG preconditioner.
 
-The study writes `heat_multigrid_metrics.csv`,
-`heat_multigrid_histories.csv`, `heat_multigrid_timings.csv`, and
-`heat_multigrid_snapshots.npz`. Figures contain shared-scale signed residual
-snapshots, convergence against algorithmic iteration/time/FGE, and same-scale
-temperature fields with their difference.
+The two full profiles use the ordinary walls, $65\times65$ nodes ($N=3969$), $k=1$, shared starts (interior $45$), two pre- and two post-sweeps, relative $L_2$ tolerance $10^{-8}$, limit 100,000, and three independent timings per method. Times are medians, include solver/hierarchy setup, and exclude writing and plotting. Each all-solver repetition rotates its starting position in the solver order; three repeats do not fully balance all seven positions. The dedicated GS/MG study takes time histories from the first observed solve and runs a separate fixed-step diagnostic through step 80, sampling at 5, 10, 20, 40, and 80 even after the benchmark tolerance would have been met.
 
-An observed single-run `65 x 65` study (`N=3969`, relative-L2 tolerance
-`1e-8`, two pre/post sweeps) produced:
+### Gauss–Seidel versus multigrid
 
-| method | status | sweeps/cycles | time, s | FGE work | final relative L2 residual |
+One fine-grid equivalent (FGE) is $N$ work units. The estimator charges one unit per interior GS update, stencil residual evaluation, restriction output, prolongation/correction output, or scalar coarse solve. It includes the initial residual and one fine-grid stop check per step. Setup is timed but not counted as stencil work. One V-cycle on this hierarchy costs about 9.19 FGE, while one GS sweep plus its residual check costs 2 FGE.
+
+| Method | Status | Steps | Final relative $L_2$ residual | Total FGE | Median wall time (s) |
 |---|---|---:|---:|---:|---:|
-| Gauss-Seidel | converged | 4843 sweeps | 56.158 | 9687.0 | 9.989e-9 |
-| Multigrid | converged | 12 V-cycles | 0.904 | 111.334 | 2.420e-9 |
+| GS | converged | 4,843 sweeps | 9.989e-9 | 9,687.00 | 54.512 |
+| Multigrid | converged | 12 V-cycles | 2.420e-9 | 111.33 | 0.808 |
 
-The maximum temperature difference was `2.802e-5`. These measurements are
-machine- and load-dependent and are not promised speedups. They show that this
-case reached the same residual target and a numerically consistent discrete
-temperature field with substantially less measured work; repeated median runs
-remain the primary experiment output.
+![GS and multigrid true residuals by estimated work, elapsed time, and method-specific step count](results/heat_multigrid_convergence.png)
+![Signed residual snapshots of GS and multigrid at steps 5 through 80 on a common symmetric-log scale](results/heat_multigrid_residual_snapshots.png)
+![Final GS and multigrid temperature fields on one scale; signed multigrid-minus-GS difference on a separate scale](results/heat_multigrid_temperatures.png)
 
-## All-Solver Comparison
+The GS residual persists on large spatial scales well beyond the early sweeps. Multigrid reaches the target with roughly $87\times$ less estimated work and $67\times$ less median time than this GS implementation, with a max field difference of $2.802\times10^{-5}$ temperature units. The near-neutral residual panels at late V-cycles denote very small residuals on the shared signed scale. See the [metrics](results/heat_multigrid_metrics.csv) and [timing repetitions](results/heat_multigrid_timings.csv).
 
-The all-solver benchmark is opt-in because repeated pure-Python stationary
-solves on its fixed `65 x 65` grid may take minutes:
+### Seven solvers at the same relative residual target
+
+The [metrics](results/heat_all_solver_metrics.csv) and [timing repetitions](results/heat_all_solver_timings.csv) use the all-solver profile, including SOR at $\omega=1.7$. Sweeps, Krylov steps, and V-cycles represent different amounts of work. The open marker at step zero preserves the common initial residual, and the dotted PCG trace can overlap CG on the constant-conductivity problem. Runtime markers encode the recorded status; only converged runs reached the target.
+
+| Method | Status | Steps | Final relative $L_2$ residual | Median wall time (s) |
+|---|---|---:|---:|---:|
+| Jacobi | converged | 10,007 sweeps | 9.995e-9 | 1.100 |
+| GS | converged | 4,843 sweeps | 9.989e-9 | 54.134 |
+| SOR | converged | 862 sweeps | 9.898e-9 | 9.566 |
+| CG | converged | 232 Krylov steps | 8.639e-9 | 0.0431 |
+| PCG | converged | 232 Krylov steps | 8.639e-9 | 0.0461 |
+| BiCGSTAB | converged | 173 Krylov steps | 9.513e-9 | 0.0718 |
+| Multigrid | converged | 12 V-cycles | 2.420e-9 | 0.806 |
+
+![All seven true relative residual histories, with step zero visible and later steps spread logarithmically](results/heat_all_solver_residual_histories.png)
+![Median wall time and method-specific step count, with convergence status](results/heat_all_solver_runtime_iterations.png)
+
+The largest pairwise field difference was $5.467\times10^{-5}$ temperature units. CG was the fastest here: its vectorized stencil beat the current Python-loop multigrid smoother in elapsed time, despite multigrid's lower step count. The results show the benefit of multigrid over GS on this grid, not a measured multigrid scaling rate or a general solver ranking.
+
+## Reproduce from the repository root
+
+Use the repository's `.venv` and [requirements](requirements.txt). The published runs used Linux x86-64 on an AMD Ryzen 5 7520U, Python 3.12.3, NumPy 2.5.4 and Matplotlib 3.11.2. Timings are local measurements and will vary. The default CLI uses $\omega=1.5$ and absolute tolerance $10^{-6}$ for the base profile; the commands below override both. The ordinary refinement, smooth verification, scaling, and contrast studies have their own criteria as listed above. Each opt-in CLI call also runs the base workflow; separate destinations protect the corresponding outputs.
 
 ```bash
-./.venv/bin/python -m HeatEquation.main --all-solvers-comparison \
-  --all-solvers-repetitions 3 --tolerance 1e-8 --omega 1.7 \
-  --mg-pre-sweeps 2 --mg-post-sweeps 2
+python3.12 -m venv .venv  # Skip if the environment already exists.
+.venv/bin/python -m pip install -r HeatEquation/requirements.txt
+export MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+base=(--nx 11 --ny 9 --lx 2 --ly 1 --left 0 --right 100 --bottom 20 --top 60
+      --omega 1.7 --tolerance 1e-8 --max-iterations 100000)
+
+mkdir -p /tmp/opencode
+.venv/bin/python -m HeatEquation.main "${base[@]}" \
+  --output-dir /tmp/opencode/heat-canonical-base
+.venv/bin/python -m HeatEquation.main "${base[@]}" \
+  --cg-pcg-experiment --cg-pcg-grid 17x9 \
+  --cg-pcg-gamma 1 --cg-pcg-gamma 10 --cg-pcg-gamma 100 --cg-pcg-gamma 1000 \
+  --output-dir /tmp/opencode/heat-canonical-cg-pcg
+.venv/bin/python -m HeatEquation.main "${base[@]}" \
+  --multigrid-study --mg-grid 65x65 --mg-pre-sweeps 2 --mg-post-sweeps 2 \
+  --mg-repetitions 3 --output-dir /tmp/opencode/heat-canonical-mg
+.venv/bin/python -m HeatEquation.main "${base[@]}" \
+  --all-solvers-comparison --all-solvers-repetitions 3 --mg-pre-sweeps 2 --mg-post-sweeps 2 \
+  --output-dir /tmp/opencode/heat-canonical-all
+
+.venv/bin/python -m unittest tests.test_heat_equation tests.test_heat_multigrid HeatEquation.test_plotting
 ```
 
-It compares seven methods: Jacobi, Gauss-Seidel, SOR, CG,
-Jacobi-preconditioned CG (PCG), BiCGSTAB, and geometric multigrid. The study
-uses a constant-conductivity `65 x 65` problem with the CLI geometry and wall
-temperatures. Programmatic callers of `run_all_solver_comparison` may supply a
-different supported nested grid; `65 x 65` is the reproducible CLI profile.
-Every method receives a copy of one common initial field and the
-same relative-L2 residual tolerance and iteration limit. SOR uses `--omega`;
-multigrid uses the requested pre- and post-smoothing sweep counts.
-
-Timing runs use a rotating-start round-robin and report the median of the
-requested independent solves. The CLI executes this benchmark before unrelated
-legacy studies to avoid workload-dependent warm-up. Each timing includes solver
-setup, including multigrid hierarchy setup,
-but excludes plotting and serialization. Iteration counts are not equivalent
-work units: they mean stationary sweeps for Jacobi, Gauss-Seidel, and SOR,
-Krylov iterations for CG, PCG, and BiCGSTAB, and complete V-cycles for
-multigrid. The terminal table retains every solver status; field differences
-are reported only for pairs in which both methods converged.
-
-Starting positions are spread across the seven-method order to reduce drift
-bias. The default three repetitions cannot eliminate positional bias entirely;
-use a repetition count divisible by seven when complete position balancing is
-more important than benchmark duration.
-
-The opt-in run adds `heat_all_solver_metrics.csv`,
-`heat_all_solver_histories.csv`, `heat_all_solver_timings.csv`, and
-`heat_all_solver_fields.npz`, which contains the common initial and final
-temperature fields. It also writes `heat_all_solver_residual_histories.png` and
-`heat_all_solver_runtime_iterations.png`; metadata is included in
-`heat_summary.json`.
-
-Multigrid-preconditioned CG is not yet implemented. The current V-cycle uses
-forward lexicographic Gauss-Seidel smoothing and is therefore nonsymmetric;
-using it directly as a PCG preconditioner would violate PCG's assumptions. A
-valid implementation requires an adjoint smoother pair, typically forward GS
-before coarse correction and backward GS afterward, compatible transfer
-operators, an SPD coarse solve, and verification that the complete
-preconditioner is symmetric positive definite (SPD).
-
-## Convergence Studies
-
-`run_grid_convergence` studies the user problem on nested sizes
-`2 * (N - 1) + 1`, restricts fine solutions to shared physical nodes, and
-reports `E(h)` with independently derived observed order.
-
-Different constant values on adjacent walls are discontinuous at corners, so
-their maximum-norm ordinary-grid differences need not display second-order
-decay on practical grids. That ordinary result is reported as-is rather than
-mislabelled as a verification result.
-
-`run_smooth_harmonic_verification` is deliberately separate. It uses the
-non-polynomial harmonic function `exp(x) cos(y)` and reports both nested-grid
-differences and true exact error, avoiding polynomial exactness and corner
-discontinuities. Its default grids are `5`, `9`, `17`, `33`, and `65` nodes
-per side, solved by matrix-free CG with a strict absolute residual tolerance.
-
-`run_solver_scaling` times Jacobi, Gauss-Seidel, SOR, CG, and BiCGSTAB from
-equivalent initial fields on `5 x 5`, `9 x 9`, `17 x 17`, and `33 x 33` smooth
-harmonic grids. All runs share the default relative-L2 tolerance `1e-8`; SOR
-uses the fixed documented default `omega=1.7`. The reported size is the number
-of interior unknowns `N=(nx-2)(ny-2)`. The criterion is included in scaling CSV
-and JSON output together with both the relative L2 residual used for stopping
-and the final absolute maximum residual used by the original assignment.
-
-## Outputs
-
-The CLI writes method/history/SOR tables, scaling and convergence CSV files, a
-JSON summary, and an NPZ field archive. PNG figures include individual and
-combined relative-L2 residual histories, combined absolute and relative
-update histories, SOR heatmap/contours/sections, the status-aware SOR scan,
-solver iterations/runtime versus interior unknowns, ordinary grid error/order,
-smooth exact error/order with second-order references, and consistently scaled
-field and contour images for every ordinary nested-grid level under
-`results/grid_fields/ordinary/`.
-
-## Layout
-
-- `model.py`: immutable input, stopping, status, and result models
-- `discrete_problem.py`: boundaries, matrix-free operator, and residual evaluation
-- `solvers.py`: stationary, multigrid, CG, PCG, and BiCGSTAB solver lifecycles
-- `multigrid.py`: hierarchy, transfer operators, V-cycle, and work accounting
-- `experiments.py`: timing, legacy comparisons, solver scaling, and opt-in studies
-- `convergence.py`: ordinary nested-grid study and smooth verification
-- `serialization.py`, `plotting.py`: legacy and opt-in study result consumers
-- `main.py`: CLI composition root
-
-Run tests with `python -m unittest tests.test_heat_equation`.
+[`results/`](results/) contains the compact CSV summaries and PNGs. The same commands generate full residual/update traces in CSV, the JSON run summary, field/snapshot NPZ archives, and per-grid field and contour plots under `grid_fields/ordinary/`. The large traces and reusable field arrays need not be checked in. The full MG and seven-solver commands ran serially and took about 188 s and 211 s end to end, respectively. An earlier one-repeat layout smoke run used relative tolerance $10^{-6}$; no smoke measurements enter these tables or figures.

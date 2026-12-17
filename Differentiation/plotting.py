@@ -6,10 +6,24 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 from .diff_engine import DifferentiationResult
+from .reporting import THEORETICAL_ORDERS
 
 
 DEFAULT_PLOT_DIR = Path(__file__).resolve().parent / "plots"
 logger = logging.getLogger(__name__)
+
+
+def _plot_reference_slopes(axis) -> None:
+    # Normalize the leading-term model at a reference step h_* in the
+    # asymptotic regime, where the model error is E_* = C_T (h_*)^p.
+    for order, color in zip(sorted(set(THEORETICAL_ORDERS.values())), ("C0", "C2", "C3", "C4")):
+        axis.loglog([0.25, 1], [0.25**order, 1], "--", color=color)
+        axis.text(0.23, 0.25**order, f"$O(h^{order})$", ha="right", va="center", color=color)
+    axis.set(xlim=(0.12, 1.08), ylim=(4e-5, 2), xlabel=r"$h/h_*$", ylabel=r"$E/E_*$",
+             title="Asymptotic slopes")
+    axis.set_xticks([0.25, 0.5, 1], ["1/4", "1/2", "1"])
+    axis.tick_params(axis="x", which="minor", bottom=False, labelbottom=False)
+    axis.grid(which="major", linestyle=":", alpha=0.5)
 
 
 def save_error_plots(
@@ -43,10 +57,13 @@ def save_error_plots(
         for result in function_results:
             results_by_method.setdefault(result.method_name, []).append(result)
 
-        figure, axis = plt.subplots(figsize=(8, 5.5))
+        figure, (axis, reference_axis) = plt.subplots(
+            ncols=2, figsize=(9, 4.7), width_ratios=(3.5, 1.35), layout="constrained",
+        )
         omitted_zero_count = 0
         try:
-            for method_name, method_results in results_by_method.items():
+            markers = ("o", "x", "^", "s", "D")
+            for index, (method_name, method_results) in enumerate(results_by_method.items()):
                 ordered_results = sorted(method_results, key=lambda result: result.h)
                 if any(
                     not math.isfinite(result.abs_error)
@@ -56,27 +73,28 @@ def save_error_plots(
                         f"method [{method_name}] for function [{function_name}] "
                         "contains a non-finite error"
                     )
-                positive_results = [
-                    result for result in ordered_results if result.abs_error > 0.0
-                ]
-                omitted_zero_count += len(ordered_results) - len(positive_results)
+                # NaNs break the line across omitted samples; retain every x value.
+                errors = [row.abs_error if row.abs_error > 0 else math.nan for row in ordered_results]
+                omitted_zero_count += sum(row.abs_error == 0 for row in ordered_results)
 
                 axis.plot(
-                    [result.h for result in positive_results],
-                    [result.abs_error for result in positive_results],
-                    marker="o",
-                    markersize=3.5,
+                    [result.h for result in ordered_results],
+                    errors,
+                    marker=markers[index % len(markers)],
+                    markersize=4,
+                    markerfacecolor="none",
                     linewidth=1.2,
-                    label=method_name,
+                    label=f"${method_name}$" if method_name in THEORETICAL_ORDERS else method_name,
                 )
 
             axis.set_xscale("log")
             axis.set_yscale("log")
-            axis.set_xlabel("Step h")
-            axis.set_ylabel("Absolute error")
-            axis.set_title(f"Differentiation error for {function_name} at x = {x:g}")
-            axis.grid(which="both", linestyle=":", alpha=0.6)
-            axis.legend()
+            axis.set_xlabel(f"Step $h$\nZero-error samples omitted: {omitted_zero_count}")
+            axis.set_ylabel(r"Absolute derivative error $E(h)$")
+            figure.suptitle(f"Differentiation error for {function_name} at $x_0 = {x}$")
+            axis.grid(which="major", linestyle=":", alpha=0.5)
+            axis.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=5, frameon=False)
+            _plot_reference_slopes(reference_axis)
 
             if omitted_zero_count:
                 logger.info(
@@ -84,20 +102,10 @@ def save_error_plots(
                     omitted_zero_count,
                     function_name,
                 )
-                axis.text(
-                    0.01,
-                    0.01,
-                    f"Zero-error points omitted: {omitted_zero_count}",
-                    transform=axis.transAxes,
-                    fontsize=8,
-                    verticalalignment="bottom",
-                )
-
-            figure.tight_layout()
             file_stem = f"diff_f{function_index:02d}"
             for suffix in ("png", "pdf"):
                 output_path = destination / f"{file_stem}.{suffix}"
-                figure.savefig(output_path, dpi=300, bbox_inches="tight")
+                figure.savefig(output_path, dpi=150)
                 saved_paths.append(output_path)
         finally:
             plt.close(figure)

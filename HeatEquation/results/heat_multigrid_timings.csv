@@ -1,0 +1,7 @@
+method,work_unit,repetition,elapsed_seconds
+gauss_seidel,GS sweep,1,54.29141435600013
+gauss_seidel,GS sweep,2,54.511530519999724
+gauss_seidel,GS sweep,3,54.739883921
+multigrid,V-cycle,1,0.8080285099999855
+multigrid,V-cycle,2,0.8110418619999109
+multigrid,V-cycle,3,0.8019351960001586

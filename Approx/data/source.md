@@ -5,7 +5,7 @@ these local files. The official sources below were checked on 2026-12-13 (UTC).
 
 | File | Role | Source |
 | --- | --- | --- |
-| `population.csv` | Textbook training history: 1910–2000 by decade | [Lab task §2, problem VI.9.29](../lab4_agent_task_updated.md#2-исходные-данные), transcribed unchanged |
+| `population.csv` | Textbook training history: 1910–2000 by decade | Problem VI.9.29, transcribed unchanged |
 | `population_control.csv` | Textbook holdout: 2010, **308,745,538** | Same task; never a textbook training point |
 | `population_modern_census.csv` | Modern training extension: 2010, **308,745,538**; 2020, **331,449,281** | U.S. Census Bureau [2020 Census results release CB21-CN.30](https://www.census.gov/newsroom/press-releases/2021/2020-census-apportionment-results.html), which reports both decennial resident totals; see also [2010 results, Table 2](https://www.census.gov/data/tables/2010/dec/2010-apportionment-data.html) |
 | `population_modern_control.csv` | Modern holdout: 2025, **341,784,857** | U.S. Census Bureau [Vintage 2025 annual resident estimates](https://www.census.gov/data/tables/time-series/demo/popest/2020s-national-total.html), [NST-EST2025-ALLDATA.csv](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/state/totals/NST-EST2025-ALLDATA.csv), `SUMLEV=010`, `NAME=United States`, `POPESTIMATE2025`; [released January 27, 2026](https://www.census.gov/newsroom/press-releases/2026/population-growth-slows.html) |
@@ -42,5 +42,5 @@ and its errors; historical degree selection still uses only data through 2020.
 
 If no suitable control is available, omit `population_modern_control.csv`.
 With the modern census extension present, modern historical validation still
-runs, but there is no final modern forecast table. Without the extension,
+runs, but there is no final modern forecast table or plot. Without the extension,
 omit both modern CSVs to run just the textbook study.

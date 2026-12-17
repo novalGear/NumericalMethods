@@ -3,7 +3,8 @@
 import csv
 from collections import defaultdict
 from dataclasses import fields
-from math import isfinite, tau
+from functools import partial
+from math import isfinite, nan, tau
 from pathlib import Path
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -24,7 +25,7 @@ _METHODS = {
 _ERROR = "Absolute error (integral units)"
 _COST = "Function evaluations (count)"
 _PANELS = "Panels N (count)"
-_LOG_NOTE = "Zero and missing values are omitted from log plots; CSV values are unchanged."
+_LOG_NOTE = "Zero and missing values leave gaps on log plots; CSV values are unchanged."
 
 
 def _write_csv(path, rows):
@@ -64,11 +65,18 @@ def _axes(title, nrows, ncols, *, size, sharey=False):
 
 
 def _plot(ax, pairs, **style):
-    points = sorted((x, y) for x, y in pairs
-                    if x is not None and y is not None
-                    and isfinite(x) and isfinite(y) and x > 0 and y > 0)
+    # Studies supply measurements in grid order. Keep invalid samples in
+    # that order as path breaks, even when the x coordinate is missing.
+    line = []
+    points = []
+    for pair in pairs:
+        if all(v is not None and isfinite(v) and v > 0 for v in pair):
+            points.append(pair)
+            line.append(pair)
+        else:
+            line.append((nan, nan))
     if points:
-        ax.plot(*zip(*points), markersize=4, linewidth=1.3, **style)
+        ax.plot(*zip(*line), markersize=4, linewidth=1.3, **style)
     return points
 
 
@@ -90,14 +98,31 @@ def _finish(fig, *, note=_LOG_NOTE, keys=(), extra_keys=()):
 
 
 def _smooth(rows):
-    fig, ((by_h, by_cost),) = _axes("Smooth sinc on [0, 2]", 1, 2, size=(9.5, 4),
-                                   sharey=True)
+    fig, ((by_h, by_cost),) = _axes("Smooth sinc on [0, 2]", 1, 2, size=(9.5, 5),
+                                    sharey=True)
     by_h.set(xlabel="Panel width h (x units)", ylabel=_ERROR)
     by_cost.set(xlabel=_COST)
-    for rule, group in _group(rows, lambda row: row.rule).items():
+    groups = _group(rows, lambda row: row.rule)
+    for rule, group in groups.items():
         _curve(by_h, group, "h", "abs_error", **_METHODS[rule])
         _curve(by_cost, group, "evaluations", "abs_error", **_METHODS[rule])
-    return _finish(fig, keys=_method_keys(rows))
+
+    guides = []
+    for rule, p, coarse, fine in (
+        (Rule.LEFT, 1, 8, 32), (Rule.TRAPEZOID, 2, 8, 32), (Rule.SIMPSON, 4, 8, 32),
+        (Rule.GAUSS3, 6, 4, 16), (Rule.GAUSS4, 8, 2, 4),
+    ):
+        measured = {row.n: row for row in groups.get(rule.value, ()) if row.abs_error > 0}
+        if coarse in measured and fine in measured:
+            h0, e0 = measured[fine].h, measured[fine].abs_error
+            h1 = measured[coarse].h
+            guide, = by_h.plot(
+                [h0, h1], [5 * e0, 5 * e0 * (h1 / h0)**p],
+                color=_METHODS[rule.value]["color"], linestyle="--", label=rf"$O(h^{p})$",
+            )
+            guides.append(guide)
+    return _finish(fig, keys=_method_keys(rows), extra_keys=guides,
+                   note=_LOG_NOTE + "\nDashed guides: scaled to a nearby measurement, then shifted up ×5.")
 
 
 def _runge(rows):
@@ -117,15 +142,16 @@ def _runge(rows):
             keys.append(Line2D([], [], color="black", linestyle="--", label="Estimate = true"))
     else:
         ax.text(0.5, 0.5, "No positive error pairs", ha="center", transform=ax.transAxes)
-    return _finish(fig, keys=keys)
+    return _finish(fig, keys=keys, note="Zero and missing pairs are omitted; CSV values are unchanged.")
 
 
 def _singular(rows):
-    fig, ((by_n, by_cost, by_eps),) = _axes(
-        r"Endpoint singularity: $x^{-1/2}$ on [0, 1]", 1, 3, size=(12, 4.8),
+    fig, ((by_n, direct), (by_cost, by_eps)) = _axes(
+        r"Endpoint singularity: $x^{-1/2}$ on [0, 1]", 2, 2, size=(9.5, 7.5),
     )
     by_n.set(xlabel=_PANELS, ylabel=_ERROR, title="Total error vs. grid size")
-    by_cost.set(xlabel=_COST, title="Total error vs. cost")
+    direct.set(xlabel=_PANELS, ylabel=_ERROR, title="Direct integration only")
+    by_cost.set(xlabel=_COST, ylabel=_ERROR, title="Total error vs. cost")
     by_eps.set(xlabel=r"Cutoff $\epsilon$ (x units)", ylabel="Error component (integral units)",
                title="Components at finest grid per rule")
     cases = {("direct", None): "-", ("transformed", None): ":"}
@@ -142,6 +168,15 @@ def _singular(rows):
         style = dict(linestyle=line, **_METHODS[rule])
         _curve(by_n, group, "n", "abs_error", **style)
         _curve(by_cost, group, "evaluations", "abs_error", **style)
+        if case == "direct":
+            _curve(direct, group, "n", "abs_error", **style)
+            if rule == Rule.GAUSS4.value and len(group) > 1:
+                coarse, fine = group[max(0, len(group) - 4)], group[-1]
+                # Normalize at the finest direct Gauss-4 result and offset
+                # the guide so it doesn't cover the measured curve.
+                e0 = fine.abs_error / 1.5
+                _plot(direct, [(coarse.n, e0 * (fine.n / coarse.n)**0.5), (fine.n, e0)],
+                      color="black", linestyle="--", label=r"$O(N^{-1/2})$")
         label = f"Cutoff {epsilon:g}" if epsilon is not None else case.capitalize()
         case_keys[case, epsilon] = Line2D([], [], color="0.25", linestyle=line, label=label)
 
@@ -151,61 +186,63 @@ def _singular(rows):
         _curve(by_eps, [row for row in group if row.n == finest], "epsilon", "quadrature_error",
                label=f"{_method_label(rule)} quadrature (N={finest})", **_METHODS[rule])
     missing_area = {row.epsilon: row.cutoff_error for row in cutoff}
-    _plot(by_eps, missing_area.items(), color="black", linestyle="--", label="Cutoff error")
+    _plot(by_eps, missing_area.items(), color="black", linestyle="--", marker="o",
+          label="Cutoff error")
+    if direct.get_legend_handles_labels()[0]:
+        direct.legend(loc="lower left", fontsize=9)
     if by_eps.lines:
         by_eps.legend(fontsize=8)
 
-    return _finish(fig, keys=_method_keys(rows), extra_keys=list(case_keys.values()),
-                   note="Transformed errors that round to zero remain in singular.csv "
-                        "and are omitted from log plots.")
+    return _finish(fig, keys=_method_keys(rows), extra_keys=list(case_keys.values()))
 
 
-def _oscillatory(rows):
+def _oscillatory(rows, *, per_period=False):
     frequencies = sorted(_group(rows, lambda row: row.omega).items())
-    fig, axes = _axes("Oscillatory cosine on [0, 1]", 2, len(frequencies),
-                      size=(max(6, 3 * len(frequencies) + 0.8), 6), sharey=True)
-    for (omega, group), (by_n, by_period) in zip(frequencies, axes.T):
+    x, xlabel = ("steps_per_period", "Panels per period (count)") if per_period else ("n", _PANELS)
+    title = "Error vs. panels per period" if per_period else "Error vs. grid size"
+    fig, axes = _axes(f"Oscillatory cosine on [0, 1]: {title}", 2, 2,
+                      size=(8, 6.8), sharey=True)
+    for (omega, group), ax in zip(frequencies, axes.flat):
         frequency = "128π" if omega == tau * 64 else f"{omega:g}"
-        by_n.set(title=f"ω = {frequency} rad / x unit", xlabel=_PANELS)
-        by_period.set(xlabel="Panels per period (count)")
+        ax.set(title=f"ω = {frequency} rad / x unit", xlabel=xlabel)
         for rule, measurements in _group(group, lambda row: row.rule).items():
-            _curve(by_n, measurements, "n", "abs_error", **_METHODS[rule])
-            _curve(by_period, measurements, "steps_per_period", "abs_error", **_METHODS[rule])
-        if any(row.aliasing for row in group):
-            by_period.axvline(2, color="0.3", linestyle=":", linewidth=1)
+            _curve(ax, measurements, x, "abs_error", **_METHODS[rule])
+        if per_period and any(row.aliasing for row in group):
+            ax.axvline(2, color="0.3", linestyle=":", linewidth=1)
     for ax in axes[:, 0]:
         ax.set(ylabel=_ERROR)
     note = _LOG_NOTE
-    if any(row.aliasing for row in rows):
+    if per_period and any(row.aliasing for row in rows):
         note += "\nDotted line: 2 panels per period (resolution warning)."
     return _finish(fig, keys=_method_keys(rows), note=note)
 
 
 def _monte_carlo(rows, comparison):
-    fig, ((by_n, by_budget),) = _axes("Monte Carlo and quadrature for sinc on [0, 2]",
-                                     1, 2, size=(9.5, 4.5))
+    fig, ((by_n, by_budget),) = _axes(
+        f"Monte Carlo and quadrature for sinc on [0, 2] ({rows[0].repeats} repeats)",
+        1, 2, size=(9.5, 4.7),
+    )
     by_n.set(xlabel="Samples N per repeat (count)", ylabel="RMSE (integral units)",
              title="Monte Carlo convergence")
     by_budget.set(xlabel="Matched function evaluations (count)",
                   ylabel="Error magnitude (integral units)", title="Equal-budget comparison")
     mc_style = dict(color="black", marker="o", label="Monte Carlo RMSE")
-    points = _curve(by_n, rows, "n", "rmse", **mc_style)
+    points = sorted(_curve(by_n, rows, "n", "rmse", **mc_style))
     if points and points[0][0] != points[-1][0]:
         n0, rmse0 = points[0]
         n1 = points[-1][0]
         _plot(by_n, [(n0, rmse0), (n1, rmse0 * (n0 / n1)**0.5)], color="0.35",
-              linestyle="--", label=r"Reference slope $-1/2$")
-    if by_n.lines:
-        by_n.legend(fontsize=8)
+               linestyle="--", label=r"$O(N^{-1/2})$ guide")
 
     mc_rmse = {row.n: row.mc_rmse for row in comparison}
     _plot(by_budget, mc_rmse.items(), **mc_style)
     for rule, group in _group(comparison, lambda row: row.rule).items():
         _curve(by_budget, group, "deterministic_evaluations", "deterministic_abs_error",
                label=f"{_method_label(rule)} abs. error", **_METHODS[rule])
-    if by_budget.lines:
-        by_budget.legend(fontsize=8)
-    return _finish(fig)
+    keys, _ = by_budget.get_legend_handles_labels()
+    keys.extend(handle for handle in by_n.get_legend_handles_labels()[0]
+                if handle.get_label() != mc_style["label"])
+    return _finish(fig, keys=keys)
 
 
 def write_results(output_dir, *, tabulated, smooth, efficiency, singular, oscillatory,
@@ -229,6 +266,7 @@ def write_results(output_dir, *, tabulated, smooth, efficiency, singular, oscill
     for name, build, args in (
         ("smooth_convergence", _smooth, (smooth,)), ("runge", _runge, (smooth,)),
         ("singular", _singular, (singular,)), ("oscillatory", _oscillatory, (oscillatory,)),
+        ("oscillatory_period", partial(_oscillatory, per_period=True), (oscillatory,)),
         ("monte_carlo", _monte_carlo, (monte_carlo, comparison)),
     ):
         fig = build(*args)

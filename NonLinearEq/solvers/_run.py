@@ -1,6 +1,10 @@
 import numpy as np
+from numpy.typing import NDArray
 
-from ..model import IterationRecord, SolverCounts, SolverResult, SolverStatus
+from ..model import Callback, IterationRecord, Point, SolverCounts, SolverResult, SolverStatus
+
+
+FloatArray = NDArray[np.float64]
 
 
 class NumericalStop(Exception):
@@ -9,10 +13,10 @@ class NumericalStop(Exception):
         self.status = status
 
 
-def real_array(value, label):
+def real_array(value: object, label: str) -> FloatArray:
     try:
         with np.errstate(over="raise", invalid="raise", under="ignore"):
-            array = np.asarray(value)
+            array: NDArray[np.generic] = np.asarray(value)
             if np.iscomplexobj(array):
                 raise ValueError(f"{label} must be real")
             return array.astype(float, copy=False)
@@ -31,25 +35,37 @@ class Run:
     def count(self, operation):
         self.counts[operation] = self.counts.get(operation, 0) + 1
 
-    def evaluate(self, callback, x, shape, label, operation):
+    def evaluate_array(
+        self, callback: Callback, x: Point, shape: tuple[int, ...], label: str, operation: str
+    ) -> FloatArray:
         self.count(operation)
         try:
             with np.errstate(over="raise", divide="raise", invalid="raise", under="ignore"):
-                value = callback(x)
+                raw: object = callback(x)
         except (OverflowError, FloatingPointError) as error:
             raise NumericalStop(SolverStatus.NONFINITE, f"{label}: {error}") from error
         except (ValueError, ZeroDivisionError) as error:
             raise NumericalStop(SolverStatus.DOMAIN_ERROR, f"{label}: {error}") from error
 
-        value = real_array(value, label)
+        value: FloatArray = real_array(raw, label)
         if value.shape != shape:
             raise ValueError(f"{label} must return shape {shape}, got {value.shape}")
         if not np.isfinite(value).all():
             raise NumericalStop(SolverStatus.NONFINITE, f"{label} returned NaN or Inf")
+        return value
+
+    def evaluate(
+        self, callback: Callback, x: Point, shape: tuple[int, ...], label: str, operation: str
+    ) -> float | FloatArray:
+        value: FloatArray = self.evaluate_array(callback, x, shape, label, operation)
         return value if shape else float(value)
 
-    def function(self, x, shape):
-        return self.evaluate(self.residual, x, shape, "residual", "function_evaluations")
+    def function_array(self, x: Point, shape: tuple[int, ...]) -> FloatArray:
+        return self.evaluate_array(self.residual, x, shape, "residual", "function_evaluations")
+
+    def function(self, x: Point, shape: tuple[int, ...]) -> float | FloatArray:
+        value: FloatArray = self.function_array(x, shape)
+        return value if shape else float(value)
 
     def record(self, iteration, x, residual_norm, step_norm=None, error_bound=None):
         self.history.append(

@@ -5,7 +5,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .model import ExperimentResults, SolverStatus
+from .model import ExperimentResults, SolverStatus, SorScanPoint
 
 
 LOGGER = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ def save_experiment_plots(
     figure, axis = plt.subplots(figsize=(9, 6))
     try:
         omitted_zero_count = 0
+        omitted_invalid_count = 0
         for solver_result, (marker, linestyle) in zip(
             history_results, _HISTORY_STYLES, strict=True
         ):
@@ -66,6 +67,7 @@ def save_experiment_plots(
                     solver_result.method,
                 )
             if invalid_count:
+                omitted_invalid_count += invalid_count
                 LOGGER.warning(
                     "Omitted %d invalid residual(s) from log plot for %s",
                     invalid_count,
@@ -76,20 +78,20 @@ def save_experiment_plots(
             if solver_result.omega is not None:
                 label = f"{label} (omega={solver_result.omega:g})"
             axis.semilogy(
-                iterations[plottable],
-                residuals[plottable],
+                iterations,
+                np.where(plottable, residuals, np.nan),
                 marker=marker,
                 linestyle=linestyle,
                 markersize=4,
-                markevery=max(1, int(np.count_nonzero(plottable)) // 15),
                 label=label,
             )
 
-        if omitted_zero_count:
+        if omitted_zero_count or omitted_invalid_count:
             axis.text(
                 0.01,
                 0.01,
-                f"Zero-residual points omitted: {omitted_zero_count}",
+                f"Omitted residuals: {omitted_zero_count} zero, "
+                f"{omitted_invalid_count} invalid",
                 transform=axis.transAxes,
                 fontsize=8,
                 verticalalignment="bottom",
@@ -101,7 +103,7 @@ def save_experiment_plots(
                 color="black",
                 linestyle=":",
                 linewidth=1.4,
-                label="Stopping threshold",
+                label=f"Threshold: {results.threshold_relative:.7g}",
             )
         else:
             LOGGER.warning(
@@ -112,7 +114,8 @@ def save_experiment_plots(
         axis.set_xlabel("Iteration, k")
         axis.set_ylabel("Relative true residual")
         axis.set_title(
-            f"Iterative solver residual histories (variant {results.system.variant})"
+            f"Iterative solver residuals (variant {results.system.variant}, "
+            f"N={results.system.size})"
         )
         axis.grid(True, which="both", alpha=0.3)
         axis.legend()
@@ -123,57 +126,28 @@ def save_experiment_plots(
     finally:
         plt.close(figure)
 
-    figure, axis = plt.subplots(figsize=(9, 5.5))
+    scan = tuple(sorted(results.sor_scan, key=lambda point: point.omega))
+    near_one = tuple(point for point in scan if 0.95 <= point.omega <= 1.05)
+    show_detail = 1 < len(near_one) < len(scan)
+    figure, axes = plt.subplots(
+        ncols=2 if show_detail else 1, figsize=(9, 4.5), squeeze=False,
+        layout="constrained",
+    )
     try:
-        converged = tuple(
-            point
-            for point in results.sor_scan
-            if point.status is SolverStatus.CONVERGED and point.iterations is not None
+        figure.suptitle(
+            f"SOR scan (variant {results.system.variant}, N={results.system.size}, "
+            f"relative residual threshold {results.threshold_relative:.7g})"
         )
-        if converged:
-            axis.plot(
-                [point.omega for point in converged],
-                [point.iterations for point in converged],
-                marker="o",
-                linestyle="-",
-                label="Converged",
-            )
-
-        failed_by_status: dict[str, list[float]] = {}
-        for point in results.sor_scan:
-            if point.status is SolverStatus.CONVERGED and point.iterations is not None:
-                continue
-            status = point.status.value
-            if point.status is SolverStatus.CONVERGED:
-                status = "converged (iterations unavailable)"
-            failed_by_status.setdefault(status, []).append(point.omega)
-        for status, omegas in failed_by_status.items():
-            axis.scatter(
-                omegas,
-                np.full(len(omegas), 0.98),
-                transform=axis.get_xaxis_transform(),
-                marker="x",
-                s=55,
-                linewidths=1.5,
-                clip_on=False,
-                label=status,
-            )
-
-        axis.axvline(1.0, color="gray", linestyle=":", label="omega=1")
-        for index, omega in enumerate(results.best_sor_omegas):
-            axis.axvline(
-                omega,
-                color="tab:red",
-                linestyle="--",
-                alpha=0.75,
-                label="Best tested omega" if index == 0 else None,
-            )
-        axis.set_xlabel("Relaxation parameter, omega")
-        axis.set_ylabel("Iterations to convergence")
-        axis.set_title(f"SOR scan (variant {results.system.variant})")
-        axis.grid(True, alpha=0.3)
-        axis.legend()
-        figure.tight_layout()
+        overall = axes[0, 0]
+        _plot_sor_scan(overall, scan, results.best_sor_omegas)
+        overall.set_title("All tested values")
+        overall.set_ylabel("Sweeps to convergence")
+        overall.legend(loc="best")
+        if show_detail:
+            detail = axes[0, 1]
+            _plot_sor_scan(detail, near_one, results.best_sor_omegas)
+            detail.set_title(r"Detail: $0.95 \leq \omega \leq 1.05$")
+            detail.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
         output_paths.extend(
             _save_figure(figure, directory / "slau_sor_iterations_vs_omega")
         )
@@ -181,6 +155,37 @@ def save_experiment_plots(
         plt.close(figure)
 
     return tuple(output_paths)
+
+
+def _plot_sor_scan(
+    axis: plt.Axes, scan: tuple[SorScanPoint, ...], best_omegas: tuple[float, ...],
+) -> None:
+    omegas = [point.omega for point in scan]
+    sweeps = np.full(len(scan), np.nan)
+    failed_by_status: dict[str, list[float]] = {}
+    for index, point in enumerate(scan):
+        if point.status is SolverStatus.CONVERGED and point.iterations is not None:
+            sweeps[index] = point.iterations
+        else:
+            failed_by_status.setdefault(point.status.value, []).append(point.omega)
+
+    axis.plot(omegas, sweeps, "o-", markersize=3, label="Converged")
+    if min(omegas) <= 1.0 <= max(omegas):
+        axis.axvline(1.0, color="gray", linestyle=":", label=r"Gauss–Seidel ($\omega=1$)")
+    best = [index for index, omega in enumerate(omegas) if omega in best_omegas]
+    axis.scatter(
+        [omegas[index] for index in best], sweeps[best],
+        facecolors="none", edgecolors="tab:red", s=65, zorder=3,
+        label="Fewest sweeps (ties marked)",
+    )
+    for status, failed_omegas in failed_by_status.items():
+        axis.scatter(
+            failed_omegas, np.full(len(failed_omegas), 0.98),
+            transform=axis.get_xaxis_transform(), marker="x", s=55,
+            label=f"{status} (top edge)",
+        )
+    axis.set_xlabel(r"Relaxation parameter, $\omega$")
+    axis.grid(True, alpha=0.3)
 
 
 def _save_figure(figure: plt.Figure, path_without_suffix: Path) -> tuple[Path, Path]:

@@ -1,0 +1,4 @@
+ny,nx,method,h,iterations,final_residual,status,grid_difference,observed_order,exact_error,exact_order
+9,11,sor,0.2,85,9.469545148022007e-10,converged,0.9803161702659793,-0.022464942519867553,,
+17,21,sor,0.1,94,8.293170594697585e-10,converged,0.9957006437486697,,,
+33,41,sor,0.05,497,9.629275155020878e-10,converged,,,,

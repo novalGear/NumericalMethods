@@ -3,7 +3,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import SymLogNorm
+from matplotlib.collections import QuadMesh
+from matplotlib.colors import LogNorm, Normalize, SymLogNorm
 
 from .convergence import GridConvergenceStudy
 from .experiments import (
@@ -15,7 +16,7 @@ from .experiments import (
     SolverScalingStudy,
     SorScan,
 )
-from .model import SolverResult, SolverStatus
+from .model import HeatProblem, SolverResult, SolverStatus
 
 
 def save_experiment_plots(
@@ -78,11 +79,8 @@ def save_experiment_plots(
     result = next(
         run.result for run in comparison.runs if run.result.method == "sor"
     )
-    extent = (0, comparison.problem.lx, 0, comparison.problem.ly)
     figure, axis = plt.subplots(figsize=(7, 5))
-    image = axis.imshow(
-        result.field, origin="lower", extent=extent, aspect="auto", cmap="inferno"
-    )
+    image = _plot_nodal_field(axis, comparison.problem, result.field, cmap="inferno")
     figure.colorbar(image, ax=axis, label="Temperature")
     axis.set(title="Temperature field", xlabel="x", ylabel="y")
     paths.append(_save(figure, directory / "heat_field.png"))
@@ -93,6 +91,7 @@ def save_experiment_plots(
     )
     axis.clabel(contours, inline=True, fontsize=8)
     axis.set(title="Temperature isotherms", xlabel="x", ylabel="y")
+    axis.set_aspect("equal", adjustable="box")
     paths.append(_save(figure, directory / "heat_contours.png"))
 
     figure, axes = plt.subplots(1, 2, figsize=(11, 4.5))
@@ -182,6 +181,28 @@ def _plot_positive_history(
         )
 
 
+def _plot_nodal_field(
+    axis: plt.Axes,
+    problem: HeatProblem,
+    values: np.ndarray,
+    *,
+    interior: bool = False,
+    **style,
+) -> QuadMesh:
+    # Rows are y, columns are x. Split adjacent nodes at their midpoint and
+    # stop boundary-node cells at the walls, not half a cell outside them.
+    def edges(nodes: np.ndarray) -> np.ndarray:
+        midpoints = nodes[:-1] + np.diff(nodes) / 2
+        return midpoints if interior else np.r_[nodes[0], midpoints, nodes[-1]]
+
+    mesh = axis.pcolormesh(
+        edges(problem.x), edges(problem.y), values, shading="flat", **style
+    )
+    axis.set(xlim=(0, problem.lx), ylim=(0, problem.ly))
+    axis.set_aspect("equal", adjustable="box")
+    return mesh
+
+
 def _save_history_comparison(
     comparison: MethodComparison,
     path: Path,
@@ -221,14 +242,32 @@ def _save_grid_plots(
 
     ordered = [point for point in study.points if point.observed_order is not None]
     figure, axis = plt.subplots(figsize=(7, 4.5))
-    axis.plot(
-        [point.h for point in ordered],
-        [point.observed_order for point in ordered],
-        marker="o",
-    )
-    axis.axhline(2.0, color="gray", linestyle="--")
-    axis.set(title="Ordinary observed grid order", xlabel="h", ylabel="Order p")
-    axis.grid(True, alpha=0.3)
+    axis.set_title("Ordinary observed grid order")
+    if len(ordered) < 2:
+        axis.set_axis_off()
+        if ordered:
+            point = ordered[0]
+            table = axis.table(
+                colLabels=["Coarser h", "Observed order p"],
+                cellText=[[f"{point.h:.4g}", f"{point.observed_order:.5g}"]],
+                cellLoc="center",
+                bbox=(0.2, 0.48, 0.6, 0.26),
+            )
+            table.set_fontsize(11)
+            note = "One estimate from two grid differences; no trend can be inferred."
+        else:
+            note = "No usable pair of grid differences for an order estimate."
+        axis.text(0.5, 0.33, note, ha="center", transform=axis.transAxes)
+    else:
+        axis.plot(
+            [point.h for point in ordered],
+            [point.observed_order for point in ordered],
+            marker="o",
+        )
+        axis.axhline(2.0, color="gray", linestyle="--", label="p = 2 reference")
+        axis.set(xlabel="h", ylabel="Order p")
+        axis.grid(True, alpha=0.3)
+        axis.legend()
     order_path = _save(figure, directory / "heat_grid_order.png")
     return error_path, order_path, *_save_grid_field_plots(study, directory)
 
@@ -264,11 +303,10 @@ def _save_grid_field_plots(
             f"hx={problem.hx:.3g}, hy={problem.hy:.3g}"
         )
         figure, axis = plt.subplots(figsize=(7, 5))
-        image = axis.pcolormesh(
-            problem.x,
-            problem.y,
+        image = _plot_nodal_field(
+            axis,
+            problem,
             snapshot.field,
-            shading="nearest",
             cmap="inferno",
             vmin=vmin,
             vmax=vmax,
@@ -278,8 +316,6 @@ def _save_grid_field_plots(
             title=f"Temperature field ({details})",
             xlabel="x",
             ylabel="y",
-            xlim=(0, problem.lx),
-            ylim=(0, problem.ly),
         )
         paths.append(_save(figure, series_directory / f"heat_field_{suffix}"))
 
@@ -295,6 +331,8 @@ def _save_grid_field_plots(
                 problem.y,
                 snapshot.field,
                 levels=local_levels,
+                vmin=vmin,
+                vmax=vmax,
             )
             axis.clabel(contours, inline=True, fontsize=8)
         elif local_min == local_max:
@@ -322,6 +360,7 @@ def _save_grid_field_plots(
             xlim=(0, problem.lx),
             ylim=(0, problem.ly),
         )
+        axis.set_aspect("equal", adjustable="box")
         paths.append(_save(figure, series_directory / f"heat_contours_{suffix}"))
 
     return tuple(paths)
@@ -513,54 +552,49 @@ def _case_display_field(case: CGPCGCase) -> tuple[np.ndarray, str]:
     return case.pcg.result.field, f"pcg ({case.pcg.result.status.value})"
 
 
+def _temperature_scale(*fields: np.ndarray) -> Normalize:
+    vmin = min(float(field.min()) for field in fields)
+    vmax = max(float(field.max()) for field in fields)
+    return Normalize(vmin, vmax)
+
+
+def _signed_scale(values: np.ndarray) -> Normalize:
+    bound = float(np.max(np.abs(values))) or 1.0
+    return Normalize(-bound, bound)
+
+
 def _save_cg_pcg_maps(
     baseline: CGPCGCase, contrast: CGPCGCase, directory: Path
 ) -> Path:
     baseline_field, baseline_method = _case_display_field(baseline)
     contrast_field, contrast_method = _case_display_field(contrast)
-    vmin = min(float(baseline_field.min()), float(contrast_field.min()))
-    vmax = max(float(baseline_field.max()), float(contrast_field.max()))
-    extent = (0.0, baseline.problem.lx, 0.0, baseline.problem.ly)
-    figure, axes = plt.subplots(2, 3, figsize=(13, 7.5))
+    temperature_scale = _temperature_scale(baseline_field, contrast_field)
+    figure, axes = plt.subplots(2, 3, figsize=(13, 7), layout="constrained")
     for axis, field, case, method in (
         (axes[0, 0], baseline_field, baseline, baseline_method),
         (axes[0, 1], contrast_field, contrast, contrast_method),
     ):
-        image = axis.imshow(
-            field,
-            origin="lower",
-            extent=extent,
-            aspect="auto",
-            cmap="inferno",
-            vmin=vmin,
-            vmax=vmax,
+        temperature = _plot_nodal_field(
+            axis, case.problem, field, cmap="inferno", norm=temperature_scale
         )
         axis.set(title=f"T, gamma={case.gamma:g}, {method}", xlabel="x", ylabel="y")
-    figure.colorbar(image, ax=axes[0, 0], label="Temperature")
-    figure.colorbar(image, ax=axes[0, 1], label="Temperature")
+    figure.colorbar(temperature, ax=axes[0, :2], label="Temperature")
     axes[0, 2].axis("off")
-    for axis, case in ((axes[1, 0], baseline), (axes[1, 1], contrast)):
-        material = axis.imshow(
-            case.problem.conductivity_values,
-            origin="lower",
-            extent=extent,
-            aspect="auto",
-            cmap="viridis",
+    conductivities = [case.problem.conductivity_values for case in (baseline, contrast)]
+    material_scale = LogNorm(
+        min(float(values.min()) for values in conductivities),
+        max(float(values.max()) for values in conductivities),
+    )
+    for axis, case, values in zip(axes[1, :2], (baseline, contrast), conductivities):
+        material = _plot_nodal_field(
+            axis, case.problem, values, cmap="viridis", norm=material_scale
         )
-        figure.colorbar(material, ax=axis, label="Conductivity")
         axis.set(title=f"Material, gamma={case.gamma:g}", xlabel="x", ylabel="y")
+    figure.colorbar(material, ax=axes[1, :2], label="Conductivity (log scale)")
     difference = contrast_field - baseline_field
-    bound = float(np.max(np.abs(difference)))
-    if bound == 0.0:
-        bound = 1.0
-    difference_image = axes[1, 2].imshow(
-        difference,
-        origin="lower",
-        extent=extent,
-        aspect="auto",
-        cmap="coolwarm",
-        vmin=-bound,
-        vmax=bound,
+    difference_image = _plot_nodal_field(
+        axes[1, 2], baseline.problem, difference,
+        cmap="coolwarm", norm=_signed_scale(difference),
     )
     figure.colorbar(difference_image, ax=axes[1, 2], label="Temperature difference")
     axes[1, 2].set(
@@ -574,25 +608,16 @@ def _save_cg_pcg_maps(
 
 def _save_cg_pcg_single_maps(case: CGPCGCase, directory: Path) -> Path:
     field, method = _case_display_field(case)
-    extent = (0.0, case.problem.lx, 0.0, case.problem.ly)
     figure, axes = plt.subplots(1, 2, figsize=(10, 4.5))
-    temperature = axes[0].imshow(
-        field,
-        origin="lower",
-        extent=extent,
-        aspect="auto",
-        cmap="inferno",
+    temperature = _plot_nodal_field(
+        axes[0], case.problem, field, cmap="inferno"
     )
     figure.colorbar(temperature, ax=axes[0], label="Temperature")
     axes[0].set(
         title=f"T, gamma={case.gamma:g}, {method}", xlabel="x", ylabel="y"
     )
-    material = axes[1].imshow(
-        case.problem.conductivity_values,
-        origin="lower",
-        extent=extent,
-        aspect="auto",
-        cmap="viridis",
+    material = _plot_nodal_field(
+        axes[1], case.problem, case.problem.conductivity_values, cmap="viridis"
     )
     figure.colorbar(material, ax=axes[1], label="Conductivity")
     axes[1].set(title=f"Material, gamma={case.gamma:g}", xlabel="x", ylabel="y")
@@ -617,29 +642,15 @@ def _save_multigrid_residual_snapshots(
         (snapshot.method, snapshot.iteration): snapshot
         for snapshot in study.snapshots
     }
-    bound = max(
-        (float(np.max(np.abs(snapshot.residual))) for snapshot in study.snapshots),
-        default=0.0,
-    )
-    if bound == 0.0:
-        bound = 1.0
-    nonzero = [
-        float(value)
-        for snapshot in study.snapshots
-        for value in np.abs(snapshot.residual).ravel()
-        if value > 0.0 and np.isfinite(value)
-    ]
-    smallest = min(nonzero, default=bound)
-    if bound / smallest > 1e4:
-        color_scale = {
-            "norm": SymLogNorm(
-                linthresh=max(smallest, bound * 1e-12),
-                vmin=-bound,
-                vmax=bound,
-            )
-        }
+    magnitudes = np.abs([snapshot.residual for snapshot in study.snapshots])
+    bound = float(magnitudes.max(initial=0.0)) or 1.0
+    smallest = float(magnitudes[magnitudes > 0].min(initial=bound))
+    if smallest < bound / 1e4:
+        scale = SymLogNorm(max(smallest, bound * 1e-12), vmin=-bound, vmax=bound)
+        scale_label = "Signed residual b − A T (symlog)"
     else:
-        color_scale = {"vmin": -bound, "vmax": bound}
+        scale = Normalize(-bound, bound)
+        scale_label = "Signed residual b − A T"
     figure, axes = plt.subplots(
         2,
         len(study.snapshot_steps),
@@ -647,6 +658,7 @@ def _save_multigrid_residual_snapshots(
         squeeze=False,
         sharex=True,
         sharey=True,
+        layout="constrained",
     )
     image = None
     for row, (method, method_label) in enumerate(
@@ -658,27 +670,24 @@ def _save_multigrid_residual_snapshots(
             if snapshot is None:
                 axis.set_axis_off()
                 continue
-            image = axis.pcolormesh(
-                study.problem.x[1:-1],
-                study.problem.y[1:-1],
+            image = _plot_nodal_field(
+                axis,
+                study.problem,
                 snapshot.residual,
-                shading="nearest",
+                interior=True,
                 cmap="coolwarm",
-                **color_scale,
+                norm=scale,
             )
             axis.set(
                 title=f"{method_label} {iteration}",
                 xlabel="x",
                 ylabel="y",
-                xlim=(0.0, study.problem.lx),
-                ylim=(0.0, study.problem.ly),
             )
-            axis.set_aspect("equal", adjustable="box")
     if image is not None:
         figure.colorbar(
             image,
             ax=axes.ravel().tolist(),
-            label="Signed algebraic residual",
+            label=scale_label,
             shrink=0.9,
         )
     figure.suptitle("Algebraic residual snapshots")
@@ -688,38 +697,29 @@ def _save_multigrid_residual_snapshots(
 def _save_multigrid_convergence(
     study: MultigridStudy, directory: Path
 ) -> Path:
-    figure, axes = plt.subplots(1, 3, figsize=(14, 4.5))
+    figure, axes = plt.subplots(1, 3, figsize=(14, 4.8), sharey=True)
     series = (
-        ("iteration", "Algorithmic iteration"),
-        ("elapsed_seconds", "Elapsed time (seconds)"),
         ("cumulative_work_fge", "Work (fine-grid equivalents)"),
+        ("elapsed_seconds", "Elapsed time (s, first timed solve)"),
+        ("iteration", "GS sweeps / MG V-cycles"),
     )
     for run, label in (
         (study.gauss_seidel, "Gauss-Seidel (sweeps)"),
         (study.multigrid, "Multigrid (V-cycles)"),
     ):
-        for axis, (attribute, xlabel) in zip(axes, series):
-            points = [
-                point
-                for point in run.trace
-                if np.isfinite(getattr(point, attribute))
-                and np.isfinite(point.relative_residual_l2)
-                and point.relative_residual_l2 > 0.0
-            ]
-            if points:
-                axis.semilogy(
-                    [getattr(point, attribute) for point in points],
-                    [point.relative_residual_l2 for point in points],
-                    label=label,
-                )
-            axis.set(
-                xlabel=xlabel,
-                ylabel=r"Relative residual $||r_k||_2 / ||r_0||_2$",
-            )
-            axis.grid(True, which="both", alpha=0.3)
-    axes[0].legend()
+        for axis, (attribute, _) in zip(axes, series):
+            _plot_residual_trace(axis, run.trace, attribute, run.result, label)
+    for axis, (_, xlabel) in zip(axes, series):
+        axis.set_xlabel(xlabel)
+        axis.grid(True, which="both", alpha=0.3)
+    axes[0].set_ylabel(r"True $\|r_k\|_2 / \|r_0\|_2$")
+    axes[0].set_xscale("log")
+    _use_time_scale(axes[1])
+    _use_nonnegative_symlog(axes[2], linthresh=1)
+    axes[0].legend(fontsize=8)
     figure.suptitle(
-        "Solve-to-status residual convergence (time from first timed run)"
+        "Gauss-Seidel vs multigrid: residual by work, time and step count\n"
+        "Open markers: initial residual at step 0; log y omits zero/nonfinite values"
     )
     return _save(figure, directory / "heat_multigrid_convergence.png")
 
@@ -729,15 +729,9 @@ def _save_multigrid_temperatures(
 ) -> Path:
     gs_field = study.gauss_seidel.result.field
     mg_field = study.multigrid.result.field
-    vmin = min(float(np.min(gs_field)), float(np.min(mg_field)))
-    vmax = max(float(np.max(gs_field)), float(np.max(mg_field)))
-    difference = mg_field - gs_field
-    difference_bound = float(np.max(np.abs(difference)))
-    if difference_bound == 0.0:
-        difference_bound = 1.0
+    temperature_scale = _temperature_scale(gs_field, mg_field)
 
-    figure, axes = plt.subplots(1, 3, figsize=(14, 4.5))
-    temperature = None
+    figure, axes = plt.subplots(1, 3, figsize=(14, 4.5), layout="constrained")
     for axis, field, title in (
         (
             axes[0],
@@ -750,21 +744,15 @@ def _save_multigrid_temperatures(
             f"Multigrid ({study.multigrid.result.status.value})",
         ),
     ):
-        temperature = axis.pcolormesh(
-            study.problem.x,
-            study.problem.y,
+        temperature = _plot_nodal_field(
+            axis,
+            study.problem,
             field,
-            shading="nearest",
             cmap="inferno",
-            vmin=vmin,
-            vmax=vmax,
+            norm=temperature_scale,
         )
         axis.set(title=title, xlabel="x", ylabel="y")
-        axis.set_aspect("equal", adjustable="box")
-    if temperature is not None:
-        figure.colorbar(
-            temperature, ax=axes[:2].tolist(), label="Temperature", shrink=0.85
-        )
+    figure.colorbar(temperature, ax=axes[:2], label="Temperature", shrink=0.85)
     if study.max_temperature_difference is None:
         axes[2].text(
             0.5,
@@ -774,16 +762,15 @@ def _save_multigrid_temperatures(
             va="center",
             transform=axes[2].transAxes,
         )
-        axes[2].set(title="Temperature difference", xlabel="x", ylabel="y")
+        axes[2].set_axis_off()
     else:
-        difference_image = axes[2].pcolormesh(
-            study.problem.x,
-            study.problem.y,
+        difference = mg_field - gs_field
+        difference_image = _plot_nodal_field(
+            axes[2],
+            study.problem,
             difference,
-            shading="nearest",
             cmap="coolwarm",
-            vmin=-difference_bound,
-            vmax=difference_bound,
+            norm=_signed_scale(difference),
         )
         figure.colorbar(
             difference_image,
@@ -794,40 +781,57 @@ def _save_multigrid_temperatures(
         axes[2].set(
             title="Multigrid - Gauss-Seidel", xlabel="x", ylabel="y"
         )
-    axes[2].set_aspect("equal", adjustable="box")
     return _save(figure, directory / "heat_multigrid_temperatures.png")
+
+
+def _plot_residual_trace(axis, points, attribute, result, label):
+    x = np.array([getattr(point, attribute) for point in points])
+    residuals = np.array([point.relative_residual_l2 for point in points])
+    visible = np.isfinite(x) & np.isfinite(residuals) & (residuals > 0)
+    initial = [i for i, point in enumerate(points) if point.iteration == 0]
+    if initial and residuals[initial[0]] == 0:
+        label += "; exact start (r₀ = 0)"
+    # PCG and CG can coincide on the constant-conductivity problem.
+    linestyle = ":" if result.method == "pcg" else "-"
+    axis.semilogy(
+        x,
+        np.where(visible, residuals, np.nan),
+        linestyle=linestyle if result.converged else "--",
+        marker="o",
+        markerfacecolor="none",
+        markevery=initial,
+        label=f"{label} ({result.status.value})",
+    )
+
+
+def _use_nonnegative_symlog(axis: plt.Axes, *, linthresh: float) -> None:
+    # Keep zero visible and pad both ends in plot coordinates.
+    axis.set_xscale("symlog", linthresh=linthresh)
+    scale = axis.xaxis.get_transform()
+    right = scale.transform(max(linthresh, axis.dataLim.xmax))
+    axis.set_xlim(scale.inverted().transform([-0.04 * right, 1.04 * right]))
+
+
+def _use_time_scale(axis: plt.Axes) -> None:
+    if axis.dataLim.xmin > 0:
+        axis.set_xscale("log")
+    else:
+        _use_nonnegative_symlog(axis, linthresh=1e-4)
 
 
 def _save_all_solver_comparison_plots(
     study: AllSolverComparisonStudy, directory: Path
 ) -> tuple[Path, ...]:
-    figure, axis = plt.subplots(figsize=(8, 5))
+    figure, axis = plt.subplots(figsize=(8, 5.5))
     for run in study.runs:
         result = run.result
-        points = [
-            point
-            for point in result.history
-            if np.isfinite(point.relative_residual_l2)
-            and point.relative_residual_l2 > 0.0
-        ]
-        if points:
-            axis.semilogy(
-                [point.iteration for point in points],
-                [point.relative_residual_l2 for point in points],
-                linestyle="-" if result.converged else "--",
-                label=f"{result.method} ({result.status.value})",
-            )
-        else:
-            axis.plot(
-                [],
-                [],
-                linestyle="-" if result.converged else "--",
-                label=f"{result.method} ({result.status.value}; no finite history)",
-            )
+        _plot_residual_trace(axis, result.history, "iteration", result, result.method)
+    _use_nonnegative_symlog(axis, linthresh=1)
     axis.set(
-        title="All-solver true relative-L2 histories",
-        xlabel="Method-specific algorithmic iteration",
-        ylabel=r"True $||r_k||_2 / ||r_0||_2$",
+        title="All-solver true relative-L2 histories\n"
+        "Open markers: initial residual at step 0; log y omits zero/nonfinite values",
+        xlabel="Method-specific steps (sweeps / Krylov iterations / V-cycles)",
+        ylabel=r"True $\|r_k\|_2 / \|r_0\|_2$",
     )
     axis.grid(True, which="both", alpha=0.3)
     axis.legend(fontsize=8)
@@ -835,43 +839,33 @@ def _save_all_solver_comparison_plots(
         figure, directory / "heat_all_solver_residual_histories.png"
     )
 
-    methods = [run.result.method for run in study.runs]
-    positions = np.arange(len(study.runs))
-    colors = [f"C{index % 10}" for index in range(len(study.runs))]
+    labels = []
     figure, axes = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
-    for axis, values, xlabel in (
-        (
-            axes[0],
-            [run.median_elapsed_seconds for run in study.runs],
-            "Median elapsed runtime (seconds)",
-        ),
-        (
-            axes[1],
-            [run.result.iterations for run in study.runs],
-            "Method-specific algorithmic iterations",
-        ),
-    ):
-        bars = axis.barh(positions, values, color=colors, alpha=0.8)
-        for bar, run in zip(bars, study.runs):
-            if not run.result.converged:
-                bar.set_hatch("//")
-                bar.set_edgecolor("black")
-            axis.annotate(
-                run.result.status.value,
-                (bar.get_width(), bar.get_y() + bar.get_height() / 2),
-                xytext=(4, 0),
-                textcoords="offset points",
-                va="center",
-                fontsize=8,
-            )
-        axis.set_xlabel(xlabel)
-        axis.grid(True, axis="x", alpha=0.3)
-        axis.margins(x=0.18)
-    axes[0].set_yticks(positions, methods)
+    for index, run in enumerate(study.runs):
+        result = run.result
+        method = result.method
+        if method == "multigrid":
+            unit = "V-cycles"
+        elif method in ("cg", "pcg", "bicgstab"):
+            unit = "Krylov iterations"
+        else:
+            unit = "sweeps"
+        labels.append(f"{method} ({unit})\n{result.status.value}")
+        marker, color = ("o", "tab:blue") if result.converged else ("x", "tab:red")
+        axes[0].plot(run.median_elapsed_seconds, index, marker=marker, color=color)
+        axes[1].plot(result.iterations, index, marker=marker, color=color)
+    axes[0].set_yticks(range(len(labels)), labels)
     axes[0].invert_yaxis()
+    _use_time_scale(axes[0])
+    _use_nonnegative_symlog(axes[1], linthresh=1)
+    axes[0].set_xlabel("Median wall time to recorded status (s)")
+    axes[1].set_xlabel("Step count (units listed at left)")
+    for axis in axes:
+        axis.grid(True, axis="x", which="both", alpha=0.3)
+        axis.margins(y=0.08)
     figure.suptitle(
-        "Median runtime and method-specific iteration counts\n"
-        "Hatched nonconverged bars are stopped runs, not time-to-solution"
+        "All-solver runtime and step counts\n"
+        "Circles: converged · Crosses: stopped without convergence"
     )
     performance_path = _save(
         figure, directory / "heat_all_solver_runtime_iterations.png"
@@ -881,7 +875,8 @@ def _save_all_solver_comparison_plots(
 
 def _save(figure: plt.Figure, path: Path) -> Path:
     try:
-        figure.tight_layout()
+        if figure.get_layout_engine() is None:
+            figure.tight_layout()
         figure.savefig(path, dpi=180)
     finally:
         plt.close(figure)

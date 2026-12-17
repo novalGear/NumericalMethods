@@ -3,8 +3,8 @@ from math import isfinite
 from ..model import Bisection, Callback, FixedPoint, ModifiedNewton, Newton, SolverResult
 from ._run import NumericalStop, Run
 from .bisection import bisect
-from .newton import newton_step
-from .open_methods import iterate
+from .newton import solve_newton
+from .open_methods import fixed_point
 
 
 def solve(
@@ -34,17 +34,9 @@ def solve(
         if isinstance(method, Bisection):
             status, reason = bisect(run, method, max_iter)
         elif isinstance(method, FixedPoint):
-
-            def advance(x, _fx, shape):
-                return run.evaluate(method.mapping, x, shape, "mapping", "map_evaluations")
-
-            status, reason = iterate(
-                run, method.x0, advance, residual_tol, max_iter, method.contraction
-            )
+            status, reason = fixed_point(run, method, residual_tol, max_iter)
         elif isinstance(method, (Newton, ModifiedNewton)):
-            status, reason = iterate(
-                run, method.x0, newton_step(run, method), residual_tol, max_iter
-            )
+            status, reason = solve_newton(run, method, residual_tol, max_iter)
         else:
             raise TypeError(f"unsupported method: {type(method).__name__}")
     except NumericalStop as stop:

@@ -113,6 +113,8 @@ def run_experiments(output_dir: Path, *, grid_size: int = 41) -> None:
                 tables["divergence"].extend((*contracting, *repulsive))
 
         save(f"convergence_{problem.id}", plots.convergence(problem, traces))
+        if len(problem.bounds) == 2:
+            save(f"system_errors_{problem.id}", plots.system_errors(problem, traces))
         save(f"tolerance_{problem.id}", plots.tolerance(problem, sweeps))
         axes = tuple(np.linspace(*bounds, grid_size) for bounds in problem.bounds)
         groups = defaultdict(list)

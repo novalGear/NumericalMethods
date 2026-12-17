@@ -183,6 +183,9 @@ def solve_cg(
 
     completed_iterations = 0
     status = SolverStatus.MAX_ITER
+
+
+
     for iteration in range(1, stopping.max_iterations + 1):
         applied = system.apply(direction)
         if not np.all(np.isfinite(applied)):
@@ -197,6 +200,8 @@ def solve_cg(
         if _invalid_cg_denominator(direction, applied, denominator):
             status = SolverStatus.BREAKDOWN
             break
+
+
 
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             step = residual_squared / denominator
